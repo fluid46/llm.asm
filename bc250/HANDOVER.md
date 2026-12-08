@@ -46,7 +46,8 @@ runtime.
 | `baremetal/tests/amd_probe_binfmt.asm` | ✅ compiles (`-f bin`, GUEST form) |
 | `baremetal/tests/amd_fw_parse_test.asm` | ✅ all 7 real blobs parse |
 | `make TARGET=nvidia-ga10x linux verify-static` | ✅ unchanged (regression check) |
-| `make TARGET=amd-gfx1013` | 🟡 kernel pack only (no EFI yet) |
+| `make -C baremetal amd-efi TARGET=amd-gfx1013` | ✅ builds BOOTX64_AMD.EFI (PE32+) |
+| `make TARGET=amd-gfx1013` | 🟡 kernel pack only |
 | Verified on BC-250 silicon | ❌ **nothing** |
 | Full LLM inference | ❌ |
 
@@ -72,6 +73,7 @@ Also unfinished: target-general firmware/manifest staging (P1-1) so an AMD
 - `00-engine/baremetal/tests/amd_driver_smoke.asm`
 - `00-engine/baremetal/tests/amd_probe_binfmt.asm`
 - `00-engine/baremetal/tests/amd_fw_parse_test.asm`
+- `00-engine/baremetal/drivers/amd_gfx1013/amd_compat.inc` (NVIDIA-symbol stubs so the AMD image links)
 - `00-engine/kernels/gfx1013/{kernels_gfx1013.s,pack.py,verify.py,Makefile,README.md}`
 - `bc250/{README.md,PROJECT_STATUS.md,ARCHITECTURE.md,RESEARCH.md,TODO.md,HANDOVER.md}`
 - `00-engine/PORTING_BC250.md`

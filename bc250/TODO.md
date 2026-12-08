@@ -33,9 +33,10 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 
 ## P1 — Build system / loader generalisation
 
-- [ ] **P1-1** Make `baremetal/Makefile` + `loader.asm` firmware/manifest staging
-      target-general (today `build/manifest.inc`, `build/ga102_blobs.inc`,
-      `pack_iso.sh` are NVIDIA-only). Blocks any AMD `BOOTX64.EFI`.
+- [~] **P1-1** Target-general staging. *Done:* `make amd-efi` builds a valid AMD
+      `BOOTX64_AMD.EFI` with `amd_compat.inc` stubs + empty manifest/blobs.
+      *Remaining:* real AMD firmware staging from the ESP, GGUF manifest entry,
+      and `pack_iso.sh` support so the image can load a model.
 - [ ] **P1-2** `tui_hud.inc`: route temperature/P-state through
       `driver_query_telemetry` instead of NVIDIA `m2_rm_control` (the AMD shims
       currently make it assemble but read nothing).

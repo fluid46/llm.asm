@@ -58,7 +58,11 @@ See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the authoritative, up-to-date l
   verified against the real blobs / unit-tested register sequence
 - ✅ Native gfx1013 ISA kernel pack `00-engine/kernels/gfx1013/`
   (4 kernels assembled + structurally verified; rest tracked in `TODO.md`)
-- ❌ **Not done:** RLC init/start, clear-state, MEC HQD queues, AQL queue enable —
+- 🟡 **Bootable AMD image**: `make -C 00-engine/baremetal amd-efi TARGET=amd-gfx1013`
+  produces a PE32+ `BOOTX64_AMD.EFI` that runs the AMD probe/telemetry + shared
+  TUI. Model payload staging is stubbed (`amd_compat.inc`), so it cannot load a
+  model yet.
+- ❌ **Not done:** clear-state, ME/PFP enable, MEC HQD queues, AQL queue enable —
   the rest of the bare-metal GPU bring-up. `driver_init_hw` returns 0 at this stage **on purpose**
   rather than reporting a fabricated success.
 
@@ -87,6 +91,9 @@ ld -static -nostdlib -o build/amd_fw_parse_test build/amd_fw_parse_test.o
 
 # Whole-engine target (kernel pack + driver presence)
 cd 00-engine && make TARGET=amd-gfx1013
+
+# Bootable AMD UEFI image (probe + TUI; model staging still stubbed)
+cd 00-engine/baremetal && make amd-efi TARGET=amd-gfx1013
 ```
 
 A full AMD `BOOTX64.EFI` is **not** buildable yet (the loader's EFI manifest /

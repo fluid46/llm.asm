@@ -262,7 +262,10 @@ k_m2_got:   db ` got=`,0
 k_m2_exp:   db ` exp=`,0
 ; --- Hand-assembled NVIDIA Ampere SM86 (GA10x) SASS Smoke Kernel ---
 %include "../kernels/sm86/dense/sass_sm86.inc"
+%ifndef GPU_TARGET_GFX1013
 %include "drivers/nvidia_ga10x/pci_ids.inc"
+%endif
+; AMD gfx1013 PCI table is included by drivers/amd_gfx1013/amd_probe.inc
 %include "drivers/net_e1000/pci_ids.inc"
 %include "net/net_data.inc"
 %include "net/web_ui.inc"
@@ -351,10 +354,12 @@ k_tui_foot_l:  db `llm.asm  |  Zero-Linux Bare-Metal RTX 3090 Inference OS`,0
 k_tui_foot_r:  db `/clear /think /stats /net /help /reboot /shutdown`,0
 %include "os/os_data.inc"
 align 256, db 0
+%ifndef GPU_TARGET_GFX1013
 q35_engine_bin:
     incbin "qwen35/build/qwen35_bm.bin"
 q35_engine_bin_end:
 Q35_ENGINE_BIN_SIZE equ (q35_engine_bin_end - q35_engine_bin)
+%endif
 %else
 ; --- M3: Hand-Assembled SM86 SASS Decode Kernels (Qwen3-0.6B Q8_0) ---
 %include "drivers/nvidia_ga10x/sass_decode_sm86.inc"

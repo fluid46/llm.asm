@@ -491,6 +491,7 @@ check_model:
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
 %include "drivers/amd_gfx1013/amd_hal.asm"
 %include "drivers/amd_gfx1013/amd_probe.inc"
+%include "drivers/amd_gfx1013/amd_compat.inc"
 %endif
 %ifdef QWEN35_ENGINE
 %include "ui/tui_hud.inc"
@@ -507,7 +508,9 @@ check_model:
 %include "drivers/nvidia_ga10x/ga10x_m3.inc"
 %endif
 %endif
+%ifndef GPU_TARGET_GFX1013
 %include "tests/shared.inc"
+%endif
 align 4096, db 0
 reloc_page:
     dd data_page,12

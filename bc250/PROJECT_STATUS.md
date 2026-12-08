@@ -65,6 +65,13 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
   `gfx_v10_0_cp_gfx_load_*_microcode`; its register sequence is unit-tested
   against a synthetic BAR0 (IC invalidate → poll → base → jump table → version).
 
+- **Bootable AMD UEFI image** `make -C 00-engine/baremetal amd-efi TARGET=amd-gfx1013`
+  → valid PE32+ `BOOTX64_AMD.EFI` (119,808 B). Runs `gpu_probe` + telemetry + the
+  shared TUI. Payload staging is stubbed via `drivers/amd_gfx1013/amd_compat.inc`
+  (`load_qwen35_payloads`, `radix3_build`, `fw_sections`, `shared_selftest`),
+  and `build/manifest.inc`/`ga102_blobs.inc` are empty. Absolute-relocation
+  warnings are the loader's own relocation records (demoted, not errors).
+
 ## Incomplete / not working
 
 - **PSP/RLC init, MEC HQD queues, AQL queue enable (Phase 4).** The CP ucode
@@ -106,7 +113,7 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 | firmware parser | `./build/amd_fw_parse_test <blob>` (7 real blobs) | ✅ all valid |
 | NVIDIA regression | `make TARGET=nvidia-ga10x linux verify-static` | ✅ builds + static-verifies (unchanged) |
 | `make TARGET=amd-gfx1013` | `00-engine` | 🟡 kernel pack only |
-| AMD `BOOTX64.EFI` | `make -C 00-engine/baremetal TARGET=amd-gfx1013` | ❌ NVIDIA staging |
+| AMD `BOOTX64_AMD.EFI` | `make -C 00-engine/baremetal amd-efi TARGET=amd-gfx1013` | ✅ builds (PE32+, 119,808 B) |
 
 ## Test status
 

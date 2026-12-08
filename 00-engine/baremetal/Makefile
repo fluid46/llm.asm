@@ -17,7 +17,7 @@ GGUF ?=
 ISO_OUT ?= build/llm-asm-$(TARGET).iso
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 
-.PHONY: all qwen35-efi iso media boot verify clean
+.PHONY: all qwen35-efi amd-efi iso media boot verify clean
 
 all: build/BOOTX64.EFI $(if $(OBJECTS),build/libgpu.so)
 
@@ -48,6 +48,21 @@ build/BOOTX64_QWEN35.EFI: loader.asm $(wildcard *.inc ui/*.inc $(DRV_DIR)/* test
 	nasm -Wall -Werror $(BAREMETAL_DEFINES) $(NASMFLAGS) -f bin $< -o $@
 
 qwen35-efi: build/BOOTX64_QWEN35.EFI
+
+# --- AMD BC-250 bare-metal image (partial) ----------------------------------
+# Produces a bootable UEFI application for 1002:13fe: the AMD driver's
+# gpu_probe (MMIO, CU/WGP decode, telemetry) + the shared TUI/HUD. Model payload
+# staging is still NVIDIA-shaped, so the AMD build stubs it
+# (drivers/amd_gfx1013/amd_compat.inc) and uses empty manifest/blob stubs; the
+# engine will boot to the TUI but cannot load a model until TODO P0/P1-1.
+# Absolute relocations are the loader's own relocation records, so those two
+# NASM warnings are demoted back to warnings (not errors) for this target only.
+amd-efi: | build
+	@: > build/manifest.inc
+	@: > build/ga102_blobs.inc
+	nasm -Wall -Werror -w-error=reloc-abs-dword -w-error=reloc-abs-qword \
+		$(BAREMETAL_DEFINES) -I. -I.. -f bin loader.asm -o build/BOOTX64_AMD.EFI
+	@ls -lh build/BOOTX64_AMD.EFI
 
 iso: build/BOOTX64_QWEN35.EFI
 	@if [ -z "$(GGUF)" ]; then echo "Usage: make iso GGUF=/path/to/model.gguf [PLE_GGUF=/path/to/ple.gguf] [TARGET=nvidia-ga10x] [ISO_OUT=out.iso]"; exit 1; fi
