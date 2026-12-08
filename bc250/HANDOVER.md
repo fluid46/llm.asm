@@ -43,7 +43,7 @@ runtime.
 | `make -C 00-engine/kernels/gfx1013` | ✅ builds (llvm-mc → ld.lld → pack.py) |
 | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS — 3 kernels, structural |
 | `baremetal/tests/amd_driver_smoke.asm` | ✅ exit 0 (host x86-64) |
-| `baremetal/tests/amd_probe_binfmt.asm` | ✅ compiles (`-f bin`, GUEST form) |
+| `baremetal/tests/amd_probe_binfmt.asm` | ✅ compiles (`-f bin`, GUEST form; needs `-w-no-error=reloc-abs-dword -w-no-error=reloc-abs-qword` because the harness keeps state in separate sections) |
 | `baremetal/tests/amd_fw_parse_test.asm` | ✅ all 7 real blobs parse |
 | `make TARGET=nvidia-ga10x linux verify-static` | ✅ unchanged (regression check) |
 | `make -C baremetal amd-efi TARGET=amd-gfx1013` | ✅ builds BOOTX64_AMD.EFI (PE32+) |

@@ -40,6 +40,7 @@ efi_call:
 %endmacro
 entry:
     cld
+    mov [entry_stack],rsp
     mov [handle],rcx
     mov [system_table],rdx
     mov rax,[rdx+96]

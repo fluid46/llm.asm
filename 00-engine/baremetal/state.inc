@@ -9,6 +9,7 @@ file_handle: resq 1
 io_len: resq 1
 requested: resq 1
 fb: resq 1
+entry_stack: resq 1
 fb_size: resq 1
 rsdp: resq 1
 xsdt: resq 1
@@ -91,6 +92,11 @@ amd_bringup_ctx:    resb 160
 amd_bringup_stage:  resd 1
 amd_early_done:     resd 1
 amd_pool_pa:        resq 1
+amd_oneshot_pending: resd 1
+amd_chain_ptr:      resq 1
+amd_img_handle:     resq 1
+amd_exit_size:      resq 1
+amd_exit_data:      resq 1
 amd_marker_handle:  resq 1
 amd_marker_size:    resq 1
 amd_marker_rec:     resb 16

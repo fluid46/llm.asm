@@ -116,6 +116,13 @@ api amd_build_ctx
     shl ecx, 4
     mov [r13+rcx], rax
     mov [r13+rcx+8], rdx
+    push rax
+    push rdx
+    mov edi, 0x70
+    add edi, ebx
+    call amd_boot_marker
+    pop rdx
+    pop rax
     inc ebx
     jmp .ids
 .done:
@@ -169,7 +176,18 @@ api amd_boot_marker
     ; record
     mov dword [amd_marker_rec+0], 0x3154424d    ; 'MBT1'
     mov [amd_marker_rec+4], r12d
-    mov qword [amd_marker_rec+8], 0x2026
+    ; bytes 8-11 = first 4 bytes of fw data (magic), 12-15 = fw_len low
+    mov rax, [amd_fw_ptr]
+    test rax, rax
+    jz .nomagic
+    mov eax, [rax]
+    mov [amd_marker_rec+8], eax
+    jmp .magicdone
+.nomagic:
+    mov dword [amd_marker_rec+8], 0
+.magicdone:
+    mov eax, [amd_fw_len]
+    mov [amd_marker_rec+12], eax
     mov qword [amd_marker_size], 16
     mov rdi, [amd_marker_handle]
     lea rsi, [amd_marker_size]
@@ -191,6 +209,226 @@ api amd_boot_marker
     pop rbx
     ret
 
+
+; ----------------------------------------------------------------------------
+; amd_file_exists(rdi = UTF-16 name) -> eax = 1 exists / 0 not
+; ----------------------------------------------------------------------------
+api amd_file_exists
+    push r12
+    mov r12, rdi
+    mov rdi, [volume]
+    lea rsi, [file_handle]
+    mov rdx, r12
+    mov ecx, 1
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .no
+    mov rdi, [file_handle]
+    mov rax, [rdi+16]
+    call efi_call
+    mov eax, 1
+    pop r12
+    ret
+.no:
+    xor eax, eax
+    pop r12
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_oneshot_exit() - if \AMDONESHOT exists: restore BootOrder to Linux-first
+; and reset the machine, so a one-shot bring-up returns to Linux by itself.
+; ----------------------------------------------------------------------------
+api amd_oneshot_armed
+    lea rdi, [amd_oneshot_name]
+    jmp amd_file_exists
+
+; Restore BootOrder to Linux-first immediately (so a hang/power-cycle still
+; lands on Linux), and mark that we should reset on the way out.
+api amd_oneshot_disarm
+    call amd_oneshot_armed
+    test eax, eax
+    jz .ret
+    mov dword [amd_oneshot_pending], 1
+    mov rax, [system_table]
+    mov rax, [rax+0x58]
+    test rax, rax
+    jz .ret
+    lea rdi, [amd_bootorder_name]
+    lea rsi, [amd_global_guid]
+    mov edx, 7
+    mov ecx, 8
+    lea r8, [amd_bootorder_data]
+    mov rax, [rax+0x58]                ; SetVariable
+    call efi_call
+.ret:
+    ret
+
+api amd_oneshot_reset
+    cmp dword [amd_oneshot_pending], 0
+    je .ret
+    ; Reset back to the firmware boot manager. BootOrder is left alone (Linux
+    ; first), so the next boot lands on Limine -> Linux by itself.
+    mov rax, [system_table]
+    mov rax, [rax+0x58]
+    test rax, rax
+    jz .ret
+    xor edi, edi
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    mov rax, [rax+0x68]
+    call efi_call
+.ret:
+    ret
+
+
+
+; Try each candidate path in turn; returns after the first successful start.
+api amd_chainload
+    push rbx
+    push r12
+    xor ebx, ebx
+.try:
+    mov r12, [amd_chain_paths+rbx*8]
+    test r12, r12
+    jz .fail
+    call amd_chainload1
+    ; amd_chainload1 only returns on failure
+    inc ebx
+    jmp .try
+.fail:
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_file_delete(rdi = UTF-16 name) -> eax = 1 ok
+; ----------------------------------------------------------------------------
+api amd_file_delete
+    push r12
+    push r13
+    mov r12, rdi
+    mov rdi, [volume]
+    lea rsi, [file_handle]
+    mov rdx, r12
+    mov ecx, 3                         ; READ|WRITE
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .no
+    mov rdi, [file_handle]
+    mov rax, [rdi+0x18]                ; Delete
+    call efi_call
+    mov eax, 1
+    jmp .out
+.no:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_chainload(rdi = UTF-16 path) - read the EFI app and start it.
+; Returns only on failure.
+; ----------------------------------------------------------------------------
+api amd_chainload1
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+
+    ; Open(path, READ)
+    mov rdi, [volume]
+    lea rsi, [file_handle]
+    mov rdx, r12
+    mov ecx, 1
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .fail
+
+    ; GetInfo -> size at [file_info+8]
+    mov qword [io_len], 512
+    mov rdi, [file_handle]
+    lea rsi, [file_info_guid]
+    lea rdx, [io_len]
+    lea rcx, [file_info]
+    mov rax, [rdi+0x40]                ; GetInfo
+    call efi_call
+    test rax, rax
+    js .fail
+    mov r14, [file_info+8]             ; file size
+    test r14, r14
+    jz .fail
+
+    ; AllocatePool(EfiLoaderData, size, &ptr)
+    mov edi, 2
+    mov rsi, r14
+    lea rdx, [amd_chain_ptr]
+    boot_call 64                       ; AllocatePool
+    test rax, rax
+    js .fail
+    mov r13, [amd_chain_ptr]
+    test r13, r13
+    jz .fail
+
+    ; SetPosition(0); Read(&size, ptr); Close
+    mov rdi, [file_handle]
+    xor esi, esi
+    mov rax, [rdi+0x38]
+    call efi_call
+    mov [io_len], r14
+    mov rdi, [file_handle]
+    lea rsi, [io_len]
+    mov rdx, r13
+    mov rax, [rdi+0x20]                ; Read
+    call efi_call
+    mov rdi, [file_handle]
+    mov rax, [rdi+0x10]
+    call efi_call
+
+    ; LoadImage(FALSE, parent, NULL, buffer, size, &image)
+    xor edi, edi
+    mov rsi, [handle]
+    xor edx, edx
+    mov rcx, r13
+    mov r8, r14
+    lea r9, [amd_img_handle]
+    boot_call 200                      ; LoadImage
+    test rax, rax
+    js .fail
+    ; StartImage(image, &exitSize, &exitData)
+    mov rdi, [amd_img_handle]
+    lea rsi, [amd_exit_size]
+    lea rdx, [amd_exit_data]
+    boot_call 208                      ; StartImage
+    ; if we get here the image exited
+.fail:
+    mov rax, [system_table]
+    mov rax, [rax+0x58]
+    test rax, rax
+    jz .ret
+    xor edi, edi
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    mov rax, [rax+0x68]
+    call efi_call
+.ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 api amd_early_init
     push rbx
     push r12
@@ -201,6 +439,28 @@ api amd_early_init
     ; 0. marker + debug channel
     mov edi, 0xE1
     call amd_boot_marker
+    call amd_oneshot_disarm
+    ; chainload debug mode: only if \LLMCHAIN exists on the ESP
+    lea rdi, [amd_chain_name]
+    call amd_file_exists
+    test eax, eax
+    jnz .chainmode
+    jmp .normalmode
+.chainmode:
+    lea rdi, [amd_oneshot_name]
+    call amd_file_exists
+    test eax, eax
+    jz .chain_now
+    lea rdi, [amd_oneshot_name]
+    call amd_file_delete
+    call amd_dbg_init
+    jmp .do_bringup
+.chain_now:
+    lea rdi, [amd_limine_name]
+    call amd_chainload
+    xor eax, eax
+    jmp .out
+.normalmode:
     call amd_dbg_init
     test eax, eax
     jz .snpoff
@@ -213,6 +473,7 @@ api amd_early_init
     call amd_dbg_puts
     say k_amd_early
 
+.do_bringup:
     ; 1. locate the GPU in the pre-exit pci_list
     lea r12, [pci_list]
     mov r13d, [pci_count]
@@ -269,6 +530,8 @@ api amd_early_init
     mov r14, [gpu_bar0]
     mov rdi, r14
     call amd_mmio_init
+    mov edi, 0xE3
+    call amd_boot_marker
 
     ; 3. CU/WGP configuration
     lea rdi, [amd_cu_info]
@@ -276,6 +539,8 @@ api amd_early_init
     lea rdi, [k_amd_dbg_cu]
     call amd_dbg_puts
     say k_amd_dbg_cu
+    mov edi, 0xE4
+    call amd_boot_marker
 
     ; 4. bring-up pool: 512 KiB from boot services
     xor edi, edi
@@ -311,14 +576,20 @@ api amd_early_init
     jmp .out
 
 .bringup:
+    mov edi, 0xE5
+    call amd_boot_marker
     mov rax, [amd_fw_ptr]
     test rax, rax
     jz .nofw
+    mov edi, 0xE6
+    call amd_boot_marker
     mov rdi, rax
     lea rsi, [amd_bringup_ctx]
     call amd_build_ctx
     test eax, eax
     jz .nofw
+    mov edi, 0xE7
+    call amd_boot_marker
     ; queue structures (identity => VA == PA)
     mov rdi, 2048
     xor esi, esi
@@ -342,8 +613,12 @@ api amd_early_init
     mov [amd_bringup_ctx+BC_GUVM_DESC], rdi
     mov dword [amd_bringup_ctx+BC_FLAGS], 1
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS], 8
+    mov edi, 0xE8
+    call amd_boot_marker
     lea rdi, [amd_bringup_ctx]
     call amd_gpu_bringup
+    mov edi, 0xE9
+    call amd_boot_marker
     mov [amd_bringup_stage], eax
     mov dword [amd_early_done], 1
     ; log the resulting stage code
@@ -367,6 +642,14 @@ api amd_early_init
     mov dword [amd_early_done], 1
     xor eax, eax
 .out:
+    lea rdi, [amd_chain_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nochain
+    lea rdi, [amd_limine_name]
+    call amd_chainload
+.nochain:
+    call amd_oneshot_reset
     pop r15
     pop r14
     pop r13

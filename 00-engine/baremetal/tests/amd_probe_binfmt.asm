@@ -56,6 +56,11 @@ hud_wait_tot:   dq 0
 
 ; --- loader symbols the staging path references ---
 volume:             dq 0
+system_table:       dq 0
+handle:             dq 0
+file_info:          times 64 db 0
+file_info_guid:     times 16 db 0
+io_len:             dq 0
 file_handle:        dq 0
 amd_fw_payload:     dq 0
                     dq 0
@@ -69,6 +74,11 @@ amd_bringup_ctx:    times 160 db 0
 amd_bringup_stage:  dd 0
 amd_early_done:     dd 0
 amd_pool_pa:        dq 0
+amd_oneshot_pending: dd 0
+amd_chain_ptr:      dq 0
+amd_img_handle:     dq 0
+amd_exit_size:      dq 0
+amd_exit_data:      dq 0
 amd_marker_handle:  dq 0
 amd_marker_size:    dq 0
 amd_marker_rec:     times 16 db 0
