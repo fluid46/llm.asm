@@ -7,10 +7,16 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 - [ ] **P0-1 Stage the AMD firmware into the ESP** and load it in the loader
       (`cyan_skillfish2_{me,pfp,ce,mec,rlc,sdma,sdma1}.bin`). Mirrors the
       NVIDIA `GSP.DAT` path; needs a target-general asset step (see P1-1).
-- [ ] **P0-2 PSP / RLC / MEC init in `drivers/amd_gfx1013/`.** Decide the path:
-      PSP bootloader interface (`psp_v11_0`) vs RLC autoload
-      (`gfx_v10_0_rlc_backdoor_autoload_*`). Program `CP_MEC_CNTL`,
-      `CP_HQD_*` queues, `RLC_CNTL`. Ground in upstream `gfx_v10_0.c`.
+- [~] **P0-2 PSP / RLC / MEC init in `drivers/amd_gfx1013/`.**
+      *Done:* firmware header parser (`amd_fw.asm`, verified vs real blobs) and
+      CP microcode load primitive (`amd_cp.asm`, port of
+      `gfx_v10_0_cp_gfx_load_*`; sequence unit-tested).
+      *Remaining:* RLC microcode load + start (`gfx_v10_0_rlc_load_microcode`,
+      `rlc_start`, `wait_for_rlc_autoload_complete`), CP clear-state golden
+      registers (`gfx10_cs_data`), `CP_MAX_CONTEXT`/`CP_DEVICE_ID`, ME/PFP enable,
+      and MEC HQD queues (`gfx_v10_0_mqd_init`, `kgd_hqd_load`). Ground every step
+      in upstream `gfx_v10_0.c`. Confirm the ME ucode register alias on hardware
+      (gfx10.1 headers lack `CP_HYP_ME_UCODE_*`).
 - [ ] **P0-3 AQL queue enable + doorbell.** Set `amd_aql_ring_base`,
       `amd_aql_doorbell`, the write pointer and the queue descriptor; make
       `driver_submit_compute` real.

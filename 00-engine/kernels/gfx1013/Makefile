@@ -42,7 +42,7 @@ $(IMG): $(HSACO) pack.py
 $(INC) $(JSON): $(IMG)
 
 verify: $(IMG)
-	$(PYTHON) verify.py --obj $(HSACO) --json $(JSON)
+	$(PYTHON) verify.py --obj $(HSACO) --json $(JSON) --img $(IMG)
 
 clean:
 	rm -rf $(BUILD)

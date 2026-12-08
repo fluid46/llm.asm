@@ -7,6 +7,9 @@ stands. Update it at every meaningful milestone and commit it.
 - **Branch:** `bc250-gfx1013`
 - **Upstream commit:** `4329d9d`
 - **Latest commit:** see `git log -1 --oneline` on the branch
+
+**Acceptance gates:** see [`ACCEPTANCE.md`](ACCEPTANCE.md) (G1 UEFI/Ring0 boot, G2 full
+GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **Last updated:** 2026-12-08
 
 ## Phase map
@@ -52,9 +55,20 @@ stands. Update it at every meaningful milestone and commit it.
 - **Native gfx1013 ISA kernel pack** `00-engine/kernels/gfx1013/`: `k_swiglu`,
   `k_argmax_p1`, `k_argmax_p2` assemble and pass `make verify`.
 
+- **SOC15 segment fix**: several registers (`RLC_*`, `GRBM_GFX_INDEX`, all
+  `CP_*`) live in GC segment 1 (`0xa000`), not segment 0. Corrected in
+  `amd_regs.inc`/`amd_cp.asm`. This was a real correctness bug.
+- **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all
+  seven real BC-250 blobs via `baremetal/tests/amd_fw_parse_test.asm`
+  (`pfp 0x94 / me 0x63 / ce 0x25 / mec 0x90 / rlc 0x0d / sdma 0x34`).
+- **CP microcode loader** `amd_cp.asm` (`amd_cp_load_pfp/ce/mec1/mec2`), a port of
+  `gfx_v10_0_cp_gfx_load_*_microcode`; its register sequence is unit-tested
+  against a synthetic BAR0 (IC invalidate → poll → base → jump table → version).
+
 ## Incomplete / not working
 
-- **PSP firmware load, RLC/MEC init, AQL queue enable (Phase 4).** `driver_init_hw`
+- **PSP/RLC init, MEC HQD queues, AQL queue enable (Phase 4).** The CP ucode
+  *load primitive* exists, but the RLC start / clear-state / queue chain does not. `driver_init_hw`
   intentionally returns 0 after Phase-3 stages. **No GPU kernel has executed on BC-250 silicon.**
 - **Full AMD `BOOTX64.EFI`** is not buildable: the loader's `build/manifest.inc`,
   `build/ga102_blobs.inc` and the ISO packer are NVIDIA-specific. Needs a
@@ -89,6 +103,7 @@ stands. Update it at every meaningful milestone and commit it.
 | kernel pack verify | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS (3 kernels) |
 | driver smoke test | see `README.md` | ✅ exit 0 |
 | GUEST/`-f bin` compile | `nasm -f bin tests/amd_probe_binfmt.asm` | ✅ compiles |
+| firmware parser | `./build/amd_fw_parse_test <blob>` (7 real blobs) | ✅ all valid |
 | NVIDIA regression | `make TARGET=nvidia-ga10x linux verify-static` | ✅ builds + static-verifies (unchanged) |
 | `make TARGET=amd-gfx1013` | `00-engine` | 🟡 kernel pack only |
 | AMD `BOOTX64.EFI` | `make -C 00-engine/baremetal TARGET=amd-gfx1013` | ❌ NVIDIA staging |

@@ -36,7 +36,9 @@ default rel
 %endif
 
 ; --- IP block bases (dwords), from live IP_DISCOVERY ---
-%define AMD_GC_BASE_DW        0x1260
+%define AMD_GC_BASE_DW        0x1260   ; GC base_address[0] (segment 0)
+%define AMD_GC_SEG1_DW        0xa000   ; GC base_address[1] (segment 1)
+%define AMD_GC_SEG2_DW        0x2402c00 ; GC base_address[2] (segment 2)
 %define AMD_THM_BASE_DW       0x16600
 %define AMD_HDP_BASE_DW       0x0f20
 %define AMD_MMHUB_BASE_DW     0x1a000
@@ -65,13 +67,13 @@ default rel
 %define AMD_MM_CC_GC_SHADER_ARRAY_CONFIG_GEN0 (AMD_GC_BASE_DW + AMD_LOC_CC_GC_SHADER_ARRAY_CONFIG_GEN0)
 %define AMD_MM_GC_USER_SHADER_ARRAY_CONFIG    (AMD_GC_BASE_DW + AMD_LOC_GC_USER_SHADER_ARRAY_CONFIG)
 %define AMD_MM_SPI_PG_ENABLE_STATIC_WGP_MASK  (AMD_GC_BASE_DW + AMD_LOC_SPI_PG_ENABLE_STATIC_WGP_MASK)
-%define AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK      (AMD_GC_BASE_DW + AMD_LOC_RLC_PG_ALWAYS_ON_WGP_MASK)
+%define AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK      (AMD_GC_SEG1_DW + AMD_LOC_RLC_PG_ALWAYS_ON_WGP_MASK)
 %define AMD_MM_GRBM_STATUS                    (AMD_GC_BASE_DW + AMD_LOC_GRBM_STATUS)
 %define AMD_MM_GRBM_STATUS2                   (AMD_GC_BASE_DW + AMD_LOC_GRBM_STATUS2)
-%define AMD_MM_GRBM_GFX_INDEX                 (AMD_GC_BASE_DW + AMD_LOC_GRBM_GFX_INDEX)
-%define AMD_MM_RLC_CNTL                       (AMD_GC_BASE_DW + AMD_LOC_RLC_CNTL)
-%define AMD_MM_RLC_PG_CNTL                    (AMD_GC_BASE_DW + AMD_LOC_RLC_PG_CNTL)
-%define AMD_MM_RLC_GPM_STAT                   (AMD_GC_BASE_DW + AMD_LOC_RLC_GPM_STAT)
+%define AMD_MM_GRBM_GFX_INDEX                 (AMD_GC_SEG1_DW + AMD_LOC_GRBM_GFX_INDEX)
+%define AMD_MM_RLC_CNTL                       (AMD_GC_SEG1_DW + AMD_LOC_RLC_CNTL)
+%define AMD_MM_RLC_PG_CNTL                    (AMD_GC_SEG1_DW + AMD_LOC_RLC_PG_CNTL)
+%define AMD_MM_RLC_GPM_STAT                   (AMD_GC_SEG1_DW + AMD_LOC_RLC_GPM_STAT)
 %define AMD_MM_GB_ADDR_CONFIG                 (AMD_GC_BASE_DW + AMD_LOC_GB_ADDR_CONFIG)
 %define AMD_MM_CP_MEC_CNTL                    (AMD_GC_BASE_DW + AMD_LOC_CP_MEC_CNTL)
 

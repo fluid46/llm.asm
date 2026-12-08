@@ -61,6 +61,8 @@ target the `%ifndef` is true, so the NVIDIA path is byte-identical.
 | `amd_mmio.asm` | BAR0 MMIO (dword offsets), `GRBM_GFX_INDEX` instance select/broadcast, CU/WGP decode | ✅ |
 | `amd_gpuvm.asm` | gfx10 4-level 8-byte-entry page tables; arena allocator; map + walk | ✅ |
 | `amd_hal.asm` | 8-function HAL, HSA AQL packet builder, bump allocator, DMA memcpy, telemetry, NVIDIA-RM HUD shims | ✅ (init stops at Phase 4) |
+| `amd_fw.asm` | amdgpu firmware header parser (`amd_fw_parse`) | ✅ verified vs real blobs |
+| `amd_cp.asm` | CP microcode load (`amd_cp_load_pfp/ce/mec1/mec2`) from `gfx_v10_0_cp_gfx_load_*` | ✅ sequence unit-tested |
 | `amd_probe.inc` | `gpu_probe` for the loader; PCI enable; prints CU/temp/GRBM | ✅ |
 | `pci_ids.inc` | `gpu_pci_id_table` entry for `1002:13fe` | ✅ |
 | `amd_data.inc` | console strings (included in the image data region) | ✅ |
@@ -72,6 +74,16 @@ arithmetic queue is AQL, not PM4). GPUVM uses a 4-level 9-bit radix with 8-byte
 PTEs (`V,S,SNOOPED,EXEC,READ,WRITE,FRAG[11:7],PDE_PTE[54],MTYPE[59:57]`).
 Coherency: GTT memory is CPU-coherent, so `dma_copy` is a memcpy while a real
 SDMA path is TODO.
+
+
+### SOC15 register segments (important)
+
+gfx10 registers carry a `_BASE_IDX`. GC segment 0 = `0x1260`, segment 1 =
+`0xa000`, segment 2 = `0x2402c00` (from the live `IP_DISCOVERY`). `CC_GC_*`,
+`SPI_PG_*`, `GC_USER_*` and `GRBM_STATUS` are segment 0; `RLC_*`,
+`GRBM_GFX_INDEX` and **all** `CP_*` are segment 1. `amd_regs.inc` and
+`amd_cp.asm` apply the correct base per register. (Getting this wrong was a real
+bug found and fixed; it is why "GC offset 0x226f" and "CP at 0xf814" coexist.)
 
 ### 2.3 Native ISA kernel pack — `00-engine/kernels/gfx1013/`
 
@@ -98,10 +110,12 @@ is a no-op).
 
 ## 3. ROCm integration
 
-**None, by design.** ROCm/HIP is used only as a *temporary Linux development and
-validation tool* (to confirm the board's compute works and to benchmark), never as
-a runtime component of the deliverable. There is no ROCm, HSA, or HIP dependency
-anywhere in `00-engine/`.
+**None, by design (final decision).** ROCm was evaluated as a way to maximise the
+board's compute on Linux, but it is Linux-only and cannot be a dependency of a
+zero-OS product. A stock `rocm-hip-sdk` install was attempted on the test board
+and failed cleanly (missing mirror packages; nothing installed), and the decision
+is to stay on the native bare-metal path. There is no ROCm, HSA, HIP or Vulkan
+dependency anywhere in `00-engine/`.
 
 ## 4. RADV / Vulkan integration
 

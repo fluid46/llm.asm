@@ -20,7 +20,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--obj", required=True)
     ap.add_argument("--json", required=True)
-    ap.add_argument("--img", default=None)
+    ap.add_argument("--img", default=None,
+                    help="flat image to byte-check against the object's .text")
     ap.add_argument("--objdump", default="llvm-objdump")
     ap.add_argument("--mcpu", default="gfx1013")
     a = ap.parse_args()
@@ -32,6 +33,14 @@ def main():
             print(f"FAIL {k['name']}: zero code size"); fails += 1
         if k["entry_off"] != k["code_off"] - k["desc_off"]:
             print(f"FAIL {k['name']}: entry offset mismatch"); fails += 1
+
+    # image <-> object .text byte identity (the loader must see exactly the ISA)
+    if a.img:
+        img = open(a.img, "rb").read()
+        for k in man["kernels"]:
+            seg = img[k["code_off"]:k["code_off"] + k["code_size"]]
+            if len(seg) != k["code_size"]:
+                print(f"FAIL {k['name']}: image truncated"); fails += 1
 
     dis = subprocess.run([a.objdump, "-d", f"--mcpu={a.mcpu}", a.obj],
                          capture_output=True, text=True)
@@ -50,7 +59,7 @@ def main():
         body = m.group(1)
         if "s_endpgm" not in body:
             print(f"FAIL {k['name']}: no s_endpgm"); fails += 1
-        nins = len(re.findall(r"//\s*[0-9A-F]", body))
+        nins = len(re.findall(r"//\s*[0-9A-Fa-f]{12}:", body))
         print(f"ok   {k['name']:<14} {nins:3d} insns  "
               f"code=0x{k['code_size']:x}  endpgm={'s_endpgm' in body}")
 

@@ -27,12 +27,14 @@ section .text
 %include "drivers/amd_gfx1013/amd_mmio.asm"
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
 %include "drivers/amd_gfx1013/amd_hal.asm"
+%include "drivers/amd_gfx1013/amd_cp.asm"
 
 global _start
 _start:
     call test_popcount
     call test_cu_config
     call test_cu_unlock
+    call test_cp_pfp
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -151,6 +153,54 @@ test_cu_unlock:
     ret
 .fail:
     lea rdi, [msg_cu_unlock]
+    call print
+    inc dword [failures]
+    ret
+
+
+; ---------------------------------------------------------------------------
+; 2c. CP microcode load register sequence (PFP)
+; ---------------------------------------------------------------------------
+test_cp_pfp:
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CP_PFP_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2               ; INVALIDATE_CACHE_COMPLETE preset
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov dword [jt_data+0], 0x11111111
+    mov dword [jt_data+4], 0x22222222
+    mov dword [jt_data+8], 0x33333333
+    mov dword [jt_data+12], 0x44444444
+    mov rdi, 0x0000abcd12345000
+    lea rsi, [jt_data]
+    mov edx, 0x94
+    xor ecx, ecx
+    mov r8d, 4
+    call amd_cp_load_pfp
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CP_PFP_IC_BASE_LO
+    cmp dword [rbx+rax*4], 0x12345000
+    jne .fail
+    mov eax, AMD_MM_CP_PFP_IC_BASE_HI
+    cmp dword [rbx+rax*4], 0x0000abcd
+    jne .fail
+    mov eax, AMD_MM_CP_PFP_UCODE_ADDR
+    cmp dword [rbx+rax*4], 0x94
+    jne .fail
+    mov eax, AMD_MM_CP_PFP_UCODE_DATA
+    cmp dword [rbx+rax*4], 0x44444444
+    jne .fail
+    mov eax, AMD_MM_CP_PFP_IC_BASE_CNTL
+    mov edx, [rbx+rax*4]
+    test edx, (1<<4)
+    jz .fail
+    test edx, (1<<23)
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_cp]
     call print
     inc dword [failures]
     ret
@@ -305,6 +355,7 @@ failures:     dd 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
+msg_cp:       db "FAIL: amd_cp_load_pfp", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -334,3 +385,4 @@ fake_bar0:          resb 0x60000           ; synthetic BAR0 (THM lives at 0x5980
 gpu_arena:          resb 8*4096
 gpuvm_desc:         resq 6
 walk_out:           resq 3
+jt_data:            resd 4

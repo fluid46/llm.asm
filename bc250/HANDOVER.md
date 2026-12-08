@@ -44,6 +44,7 @@ runtime.
 | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS — 3 kernels, structural |
 | `baremetal/tests/amd_driver_smoke.asm` | ✅ exit 0 (host x86-64) |
 | `baremetal/tests/amd_probe_binfmt.asm` | ✅ compiles (`-f bin`, GUEST form) |
+| `baremetal/tests/amd_fw_parse_test.asm` | ✅ all 7 real blobs parse |
 | `make TARGET=nvidia-ga10x linux verify-static` | ✅ unchanged (regression check) |
 | `make TARGET=amd-gfx1013` | 🟡 kernel pack only (no EFI yet) |
 | Verified on BC-250 silicon | ❌ **nothing** |
@@ -70,6 +71,7 @@ Also unfinished: target-general firmware/manifest staging (P1-1) so an AMD
 - `00-engine/baremetal/drivers/amd_gfx1013/{amd_regs.inc,amd_mmio.asm,amd_gpuvm.asm,amd_hal.asm,amd_probe.inc,pci_ids.inc,amd_data.inc,README.md}`
 - `00-engine/baremetal/tests/amd_driver_smoke.asm`
 - `00-engine/baremetal/tests/amd_probe_binfmt.asm`
+- `00-engine/baremetal/tests/amd_fw_parse_test.asm`
 - `00-engine/kernels/gfx1013/{kernels_gfx1013.s,pack.py,verify.py,Makefile,README.md}`
 - `bc250/{README.md,PROJECT_STATUS.md,ARCHITECTURE.md,RESEARCH.md,TODO.md,HANDOVER.md}`
 - `00-engine/PORTING_BC250.md`
@@ -121,7 +123,8 @@ Highlights:
 2. Implement **P0-6** (40 CU registers) — it is small and independent.
 3. Implement **P0-2/P0-3** (MEC HQD + AQL queue) using
    `bc250-community/kernel_refs/gfx_v10_0.c` as the register-sequence reference.
-4. Get **P0-5** (one kernel, DMA-readback) — that is the `M2 PASS` gate.
+4. Port the RLC start + clear-state + MEC HQD chain (P0-2) using `amd_cp.asm` as
+the pattern; then get **P0-5** (one kernel, DMA-readback) — the `M2 PASS` gate.
 5. Then P1-1 so a bootable AMD image exists.
 
 ## 11. Gotchas

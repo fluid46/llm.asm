@@ -4,7 +4,7 @@ This directory documents the **AMD BC-250 port of `llm.asm`**. It is the single
 source of project state for anyone (human or another AI model) resuming the work.
 
 > **Read in this order:** `README.md` (this file) → `PROJECT_STATUS.md` →
-> `HANDOVER.md` → `ARCHITECTURE.md` → `TODO.md` → `RESEARCH.md`.
+> `ACCEPTANCE.md` → `HANDOVER.md` → `ARCHITECTURE.md` → `TODO.md` → `RESEARCH.md`.
 
 ## Project purpose
 
@@ -54,10 +54,12 @@ See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for the authoritative, up-to-date l
 - ✅ AMD bare-metal GPU HAL `00-engine/baremetal/drivers/amd_gfx1013/`
   (compiles; MMIO, CU/WGP decode, GPUVM page tables, alloc, DMA, AQL packet,
   telemetry; **logic unit-tested on the dev host**)
+- ✅ Firmware header parser + CP microcode loader (`amd_fw.asm`, `amd_cp.asm`),
+  verified against the real blobs / unit-tested register sequence
 - ✅ Native gfx1013 ISA kernel pack `00-engine/kernels/gfx1013/`
-  (3 kernels assembled + structurally verified; rest tracked in `TODO.md`)
-- ❌ **Not done:** PSP firmware load, RLC/MEC init, AQL queue enable — the actual
-  bare-metal GPU bring-up. `driver_init_hw` returns 0 at this stage **on purpose**
+  (4 kernels assembled + structurally verified; rest tracked in `TODO.md`)
+- ❌ **Not done:** RLC init/start, clear-state, MEC HQD queues, AQL queue enable —
+  the rest of the bare-metal GPU bring-up. `driver_init_hw` returns 0 at this stage **on purpose**
   rather than reporting a fabricated success.
 
 **The bare-metal GPU path does not yet execute kernels on silicon.** Nothing in
@@ -77,6 +79,11 @@ ld -static -nostdlib -o build/amd_driver_smoke build/amd_driver_smoke.o
 
 # AMD driver integration compile check (loader -f bin / GUEST form)
 nasm -Wall -Werror -f bin tests/amd_probe_binfmt.asm -o /tmp/amd_probe.bin
+
+# Firmware header parser against the real BC-250 blobs
+nasm -f elf64 -I. -o build/amd_fw_parse_test.o tests/amd_fw_parse_test.asm
+ld -static -nostdlib -o build/amd_fw_parse_test build/amd_fw_parse_test.o
+./build/amd_fw_parse_test /path/to/cyan_skillfish2_pfp.bin   # exit 0 = valid
 
 # Whole-engine target (kernel pack + driver presence)
 cd 00-engine && make TARGET=amd-gfx1013

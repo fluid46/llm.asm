@@ -13,6 +13,8 @@ AMD Cyan Skillfish (`gfx1013`) APU found in the BC-250, targeting **bare metal**
 | `amd_mmio.asm` | `amd_mmio_init`, `amd_rreg32`, `amd_wreg32`, `amd_poll32`, `amd_select_se_sh`, `amd_broadcast_all`, `amd_popcount`, `amd_detect_cu_config` |
 | `amd_gpuvm.asm` | gfx10 4-level GPUVM arena: `amd_gpuvm_init`, `amd_gpuvm_map`, `amd_gpuvm_walk` (4 KiB leaves) |
 | `amd_hal.asm` | `driver_init_hw/alloc/dma_copy/submit_compute/wait_u64/fill_launch/query_telemetry`, `amd_aql_dispatch`, `m2_zero`/`m2_rm_control` HUD shims |
+| `amd_fw.asm` | amdgpu firmware header parser (`amd_fw_parse`), verified against the real BC-250 blobs |
+| `amd_cp.asm` | CP microcode loader (`amd_cp_load_pfp/ce/mec1/mec2`), ported from `gfx_v10_0_cp_gfx_load_*_microcode` |
 | `amd_probe.inc` | `gpu_probe` for the UEFI loader; PCI enable, CU/telemetry printout |
 | `amd_data.inc` | Console strings, included in the loader's data region |
 
@@ -25,8 +27,10 @@ part of `loader.asm`. An `AMD_STATE_EXTERN` define exists if a standalone
 ## Bring-up status (honest)
 
 Implemented and host-unit-tested (`../tests/amd_driver_smoke.asm`):
-BAR0 MMIO, CU/WGP decode, GPUVM map/walk, coherent + GTT bump allocation, DMA
-memcpy, AQL packet construction, telemetry decode (THM/GRBM), HUD shims.
+BAR0 MMIO, CU/WGP decode, 40 CU unlock programming, GPUVM map/walk, coherent +
+GTT bump allocation, DMA memcpy, AQL packet construction, telemetry decode
+(THM/GRBM), HUD shims, firmware header parsing (`../tests/amd_fw_parse_test.asm`
+against the real blobs), and the PFP/CE/MEC CP microcode load register sequence.
 
 **Not implemented** — `driver_init_hw` stops here and returns 0:
 PSP firmware load, RLC/MEC init, HQD queue programming, AQL queue enable, and
