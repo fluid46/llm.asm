@@ -40,6 +40,7 @@ _start:
     call test_rlc
     call test_cp_enable
     call test_vm_attach
+    call test_hqd_load
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -355,6 +356,64 @@ test_vm_attach:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 2f. MEC/HQD AQL block load (kgd_hqd_load)
+; ---------------------------------------------------------------------------
+test_hqd_load:
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    ; fill a 56-dword HQD block with a recognisable pattern
+    lea rbx, [hqd_block]
+    xor ecx, ecx
+.fill:
+    mov eax, ecx
+    add eax, 0x1000
+    mov [rbx+rcx*4], eax
+    inc ecx
+    cmp ecx, 56
+    jb .fill
+    lea rdi, [hqd_block]
+    mov esi, 0x12345678
+    call amd_hqd_load
+    test eax, eax
+    jz .fail
+    ; every HQD register must equal the block contents
+    lea rbx, [hqd_block]
+    lea r12, [fake_bar0]
+    xor ecx, ecx
+.chk:
+    ; skip the doorbell register: amd_hqd_load ORs DOORBELL_EN into it
+    mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    sub eax, AMD_CP_MQD_BASE_ADDR
+    cmp ecx, eax
+    je .chk_next
+    mov eax, AMD_CP_MQD_BASE_ADDR
+    add eax, ecx
+    mov edx, [r12+rax*4]
+    mov eax, [rbx+rcx*4]
+    cmp edx, eax
+    jne .fail
+.chk_next:
+    inc ecx
+    cmp ecx, 56
+    jb .chk
+    ; doorbell enable must be set
+    mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    mov edx, [r12+rax*4]
+    test edx, AMD_HQD_DOORBELL_EN
+    jz .fail
+    ; queue mask written to the poll control
+    mov eax, (AMD_GC_BASE_DW + 0x1e24)
+    cmp dword [r12+rax*4], 0x12345678
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_hqd]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -509,6 +568,7 @@ msg_cp:       db "FAIL: amd_cp_load_pfp", 10, 0
 msg_rlc:      db "FAIL: amd_rlc_*", 10, 0
 msg_cpen:     db "FAIL: amd_cp_enable", 10, 0
 msg_vm:       db "FAIL: amd_vm_attach", 10, 0
+msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -539,3 +599,4 @@ gpu_arena:          resb 8*4096
 gpuvm_desc:         resq 6
 walk_out:           resq 3
 jt_data:            resd 4
+hqd_block:          resd 56

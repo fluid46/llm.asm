@@ -61,6 +61,8 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all
   seven real BC-250 blobs via `baremetal/tests/amd_fw_parse_test.asm`
   (`pfp 0x94 / me 0x63 / ce 0x25 / mec 0x90 / rlc 0x0d / sdma 0x34`).
+- **MEC/HQD AQL block load** `amd_hqd_load` (56-register HQD copy + doorbell +
+  wptr poll), port of `kgd_hqd_load`, unit-tested.
 - **CP enable + GPUVM attach** `amd_vm.asm`: `amd_cp_enable` (CP_ME_CNTL
   ME/PFP/CE halt bits + CP_STAT poll) and `amd_vm_attach/invalidate`
   (`GCVM_CONTEXT<n>_*`, engine-0 TLB invalidate). Unit-tested.

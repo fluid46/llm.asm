@@ -29,6 +29,14 @@
 %define AMD_GCVM_CONTEXT0_PT_LO32  0x168b
 %define AMD_GCVM_INVALIDATE_ENG0_REQ 0x1643
 %define AMD_GCVM_INVALIDATE_ENG0_ACK 0x1655
+; ---- MEC/HQD AQL queue (kgd_hqd_load, gfx10) ----
+%define AMD_CP_MQD_BASE_ADDR        (AMD_GC_BASE_DW + 0x1fa9)
+%define AMD_CP_HQD_PQ_WPTR_HI       (AMD_GC_BASE_DW + 0x1fe0)
+%define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
+%define AMD_CP_HQD_PQ_DOORBELL_CONTROL (AMD_GC_BASE_DW + 0x1fb8)
+%define AMD_CP_HQD_ACTIVE           (AMD_GC_BASE_DW + 0x1fab)
+%define AMD_HQD_DOORBELL_EN         (1 << 0x1e)
+
 %define AMD_GCVM_CONTEXT_CNTL_ENABLE (1 << 0)
 %define AMD_GCVM_CNTL_DEPTH4        (3 << 1)   ; PAGE_TABLE_DEPTH = 4 levels
 %define AMD_GCVM_INVAL_L2_PTES      (1 << 0x13)
@@ -147,6 +155,50 @@ api amd_vm_attach
     ; invalidate
     mov esi, r12d
     call amd_vm_invalidate
+    pop r13
+    pop r12
+    pop rbx
+    ret
+; ----------------------------------------------------------------------------
+; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask) -> eax = 1
+; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
+; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) verbatim from the MQD, then enable the
+; doorbell logic. The MQD's cp_hqd_active field rides along in the block copy.
+; `queue mask` is written to CP_PQ_WPTR_POLL_CNTL1 for the wptr poller.
+; ----------------------------------------------------------------------------
+api amd_hqd_load
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi                     ; HQD block cpu ptr
+    mov r13d, esi                    ; queue mask
+    mov r14d, AMD_CP_MQD_BASE_ADDR
+    xor ebx, ebx
+.copy:
+    cmp ebx, AMD_HQD_BLOCK_REGS
+    jae .doorbell
+    mov esi, [r12+rbx*4]
+    mov edi, r14d
+    add edi, ebx
+    call amd_wreg32
+    inc ebx
+    jmp .copy
+.doorbell:
+    mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    call amd_rreg32
+    or eax, AMD_HQD_DOORBELL_EN
+    mov esi, eax
+    mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    call amd_wreg32
+    test r13d, r13d
+    jz .ok
+    mov esi, r13d
+    mov edi, (AMD_GC_BASE_DW + 0x1e24)   ; CP_PQ_WPTR_POLL_CNTL1
+    call amd_wreg32
+.ok:
+    mov eax, 1
+    pop r14
     pop r13
     pop r12
     pop rbx
