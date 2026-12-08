@@ -29,6 +29,86 @@ amd_field_reg:
     call amd_field_reg
 %endmacro
 
+
+; ----------------------------------------------------------------------------
+; amd_stage_firmware() -> eax = 1 staged / 0 absent
+; Loads AMD_FW.BIN from the ESP into a pool buffer using the loader's load_file
+; (with the "any size" entry). Tolerant: absence does not abort the boot.
+; ----------------------------------------------------------------------------
+api amd_stage_firmware
+    ; probe existence first so a missing file cannot abort the boot
+    mov rdi,[volume]
+    lea rsi,[file_handle]
+    lea rdx,[amd_fw_entry+16]
+    mov ecx,1
+    xor r8d,r8d
+    mov rax,[rdi+8]
+    call efi_call
+    test rax,rax
+    js .absent
+    mov rdi,[file_handle]
+    mov rax,[rdi+16]
+    call efi_call
+    ; load it
+    lea r12,[amd_fw_entry]
+    lea r13,[amd_fw_payload]
+    call load_file
+    ; close the volume (as the NVIDIA payload path does)
+    mov rdi,[volume]
+    mov rax,[rdi+16]
+    call efi_call
+    mov rax,[amd_fw_payload]
+    mov [amd_fw_ptr],rax
+    mov rax,[amd_fw_payload+8]
+    mov [amd_fw_len],rax
+    mov eax,1
+    ret
+.absent:
+    mov qword [amd_fw_ptr],0
+    mov qword [amd_fw_len],0
+    xor eax,eax
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_build_ctx(rdi = container ptr, rsi = ctx) -> eax = 1
+; Fill the firmware pointers from AMD_FW.BIN. Queue/PDB fields are filled by the
+; caller (they come from the allocator).
+; ----------------------------------------------------------------------------
+api amd_build_ctx
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi                     ; container
+    mov r13, rsi                     ; ctx
+    xor ebx, ebx                     ; id = 0..4 -> pfp,me,ce,mec,rlc
+.ids:
+    cmp ebx, 5
+    jae .done
+    mov rdi, r12
+    mov esi, ebx
+    push rbx
+    call amd_fw_container
+    pop rbx
+    test rax, rax
+    jz .bad
+    ; ctx field = id*16 ; len = id*16+8
+    mov ecx, ebx
+    shl ecx, 4
+    mov [r13+rcx], rax
+    mov [r13+rcx+8], rdx
+    inc ebx
+    jmp .ids
+.done:
+    mov eax, 1
+    jmp .out
+.bad:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 gpu_probe:
     push rbx
     push rbp
@@ -129,6 +209,46 @@ gpu_probe:
     jmp .done
 .full40:
     say k_amd_cu_full
+
+    ; ---- GPU bring-up (only if AMD_FW.BIN was staged) ----
+    mov rax,[amd_fw_ptr]
+    test rax,rax
+    jz .done
+    mov rdi,rax
+    lea rsi,[amd_bringup_ctx]
+    call amd_build_ctx
+    test eax,eax
+    jz .done
+    ; allocate the queue structures (identity-mapped => VA == CPU ptr)
+    mov rdi,2048
+    xor esi,esi
+    call driver_alloc
+    mov [amd_bringup_ctx+BC_MQD_CPU],rax
+    mov [amd_bringup_ctx+BC_MQD_VA],rax
+    mov rdi,4096
+    xor esi,esi
+    call driver_alloc
+    mov [amd_bringup_ctx+BC_RING_VA],rax
+    mov dword [amd_bringup_ctx+BC_RING_SIZE],4096
+    mov rdi,2048
+    xor esi,esi
+    call driver_alloc
+    mov [amd_bringup_ctx+BC_EOP_VA],rax
+    mov rdi,4096
+    xor esi,esi
+    call driver_alloc
+    mov [amd_bringup_ctx+BC_RPTR_VA],rax
+    mov rdi,[amd_gpuvm_desc]
+    mov [amd_bringup_ctx+BC_PDB_VA],rdi
+    mov dword [amd_bringup_ctx+BC_FLAGS],1
+    mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS],8
+    lea rdi,[amd_bringup_ctx]
+    call amd_gpu_bringup
+    mov [amd_bringup_stage],eax
+    mov esi,eax
+    lea rdi,[k_amd_bringup]
+    call amd_field_reg
+    call nl
 .done:
     pop r15
     pop r14

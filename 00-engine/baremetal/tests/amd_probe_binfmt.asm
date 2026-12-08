@@ -39,7 +39,6 @@ gpu_bar3:   dq 0
 amd_bar0:           dq 0
 amd_cu_info:        times 32 db 0
 amd_enable_cus:     dd 0
-amd_gpuvm_desc:     times 48 db 0
 amd_usable_fb_size: dq 0
 amd_aql_ring_base:  dq 0
 amd_aql_doorbell:   dq 0
@@ -54,6 +53,19 @@ hud_temp_c:     dd 0
 hud_pstate_num: dd 0
 hud_wait_busy:  dq 0
 hud_wait_tot:   dq 0
+
+; --- loader symbols the staging path references ---
+volume:             dq 0
+file_handle:        dq 0
+amd_fw_payload:     dq 0
+                    dq 0
+amd_fw_ptr:         dq 0
+amd_fw_len:         dq 0
+amd_bringup_ctx:    times 144 db 0
+amd_bringup_stage:  dd 0
+amd_gpuvm_desc:     times 48 db 0
+efi_call:  ret
+load_file: ret
 
 ; --- driver under test (GUEST form: no `global`, no bits directive) ---
 %include "hal/gpu_ops.inc"

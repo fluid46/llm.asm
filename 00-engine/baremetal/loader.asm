@@ -70,7 +70,11 @@ entry:
     call efi_call
     checked
 %ifdef QWEN35_ENGINE
+%ifndef GPU_TARGET_GFX1013
     call load_qwen35_payloads
+%else
+    call amd_stage_firmware
+%endif
 %else
     call find_payload_volume
     lea r12,[manifest]
@@ -326,8 +330,11 @@ load_file:
     call efi_call
     checked
     mov r14,[file_info+8]
+    cmp qword [r12+8],0
+    je .size_ok                 ; 0 = accept any size (AMD_FW.BIN)
     cmp r14,[r12+8]
     jne .bad_size
+.size_ok:
     mov [r13+8],r14
     mov rdx,r14
     add rdx,4095

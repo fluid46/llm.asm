@@ -4,7 +4,8 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 
 ## P0 — Bare-metal GPU bring-up (blocks everything)
 
-- [~] **P0-1 Stage the AMD firmware into the ESP.** *Done:* one-file container
+- [~] **P0-1 Stage the AMD firmware into the ESP.** *Done:* `amd_stage_firmware`
+      (tolerant `AMD_FW.BIN` load via the loader's `load_file`) + one-file container
       format + `baremetal/tools/amd_fw_pack.py` (packs the 7 blobs into
       `AMD_FW.BIN`) and `amd_fw_container` lookup, verified against the real
       blobs by `tests/amd_fw_container_test.asm`. *Remaining:* load `AMD_FW.BIN`

@@ -16,4 +16,14 @@ k_amd_cu_disp:     db ` DISPATCH_CU=`,0
 k_amd_temp:        db `TEMP_C=`,0
 k_amd_grbm:        db ` GRBM_STATUS=`,0
 k_amd_cu_full:     db `*** 40 CU ACTIVE (enumeration + SPI dispatch) ***`,0
+k_amd_bringup:     db `GPU BRINGUP STAGE (0=ok)=`,0
 k_amd_cu_mismatch: db `WARN: 40 CU dispatchable but driver enumerates fewer; set amdgpu.bc250_cc_write_mode=3`,0
+
+; --- pseudo manifest entry consumed by loader load_file (size 0 = any) ---
+align 8, db 0
+amd_fw_entry:
+    dd 0
+    dd 0
+    dq 0
+    dw __utf16__(`AMD_FW.BIN`),0
+    align 8, db 0
