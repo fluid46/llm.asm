@@ -1,0 +1,103 @@
+# PROJECT STATUS — LLM.ASM AMD BC-250 (gfx1013) Port
+
+**Keep this file current.** It is the authoritative statement of where the port
+stands. Update it at every meaningful milestone and commit it.
+
+- **Phase:** 3 of 6 — bare-metal GPU bring-up (HAL skeleton done; firmware/queue init not done)
+- **Branch:** `bc250-gfx1013`
+- **Upstream commit:** `4329d9d`
+- **Latest commit:** see `git log -1 --oneline` on the branch
+- **Last updated:** 2026-12-08
+
+## Phase map
+
+| # | Phase | State |
+|---|---|---|
+| 1 | Audit upstream + read `PORTING_GPU.md` | ✅ done |
+| 2 | Hardware discovery + community research on the live board | ✅ done (see `RESEARCH.md`) |
+| 3 | Bare-metal GPU HAL + native ISA kernel pack | 🟡 in progress |
+| 4 | Bare-metal GPU init: PSP firmware → RLC → MEC → AQL | ❌ not started |
+| 5 | Bare-metal end-to-end inference (GGUF → tokens, no Linux) | ❌ not started |
+| 6 | 40 CU / 8 core exploitation, optimisation, benchmarks | ❌ not started |
+
+## Completed and verified
+
+- **Target manifest** `00-engine/targets/amd-gfx1013.mk` (additive; NVIDIA targets
+  unaffected). `DRIVER_SRCS` empty (AMD driver is include-only).
+- **Register ground truth** extracted and recorded (`RESEARCH.md`): IP bases from
+  the live BC-250 `IP_DISCOVERY` (`umr -ddt`) cross-checked against
+  `gc_10_1_0_offset.h`. GC base `0x1260`, so `CC_GC_SHADER_ARRAY_CONFIG` is at
+  absolute dword `0x226f` — matching the community tooling.
+- **Bare-metal GPU HAL** `00-engine/baremetal/drivers/amd_gfx1013/`:
+  - `amd_regs.inc` — verified register map
+  - `amd_mmio.asm` — BAR0 MMIO, SOC15 `GRBM_GFX_INDEX` instance select, CU/WGP decode
+  - `amd_gpuvm.asm` — gfx10 4-level GPUVM page-table builder + walker
+  - `amd_hal.asm` — the 8-function HAL contract, HSA AQL packet builder,
+    GTT/coherent bump allocator, DMA memcpy, telemetry; NVIDIA-RM HUD shims
+  - `amd_probe.inc`, `pci_ids.inc`, `amd_data.inc` — `gpu_probe`, PCI table, strings
+  - `state.inc` — AMD state block (guarded by `-DGPU_TARGET_GFX1013`)
+  - `loader.asm` — target-guarded driver `%include`s (NVIDIA path byte-identical)
+- **Driver logic test** `baremetal/tests/amd_driver_smoke.asm`: passes (exit 0) on
+  the dev host for popcount, CU decode (40/40 and 24-enum/40-dispatch), GPUVM
+  map/walk (incl. remap rejection and unmapped fault), telemetry decode, allocator.
+- **Native gfx1013 ISA kernel pack** `00-engine/kernels/gfx1013/`: `k_swiglu`,
+  `k_argmax_p1`, `k_argmax_p2` assemble and pass `make verify`.
+
+## Incomplete / not working
+
+- **PSP firmware load, RLC/MEC init, AQL queue enable (Phase 4).** `driver_init_hw`
+  intentionally returns 0 after Phase-3 stages. **No GPU kernel has executed on BC-250 silicon.**
+- **Full AMD `BOOTX64.EFI`** is not buildable: the loader's `build/manifest.inc`,
+  `build/ga102_blobs.inc` and the ISO packer are NVIDIA-specific. Needs a
+  target-generalised firmware/asset staging step (see `TODO.md`).
+- **Kernel coverage:** only 3 of the required decode kernels exist; `gemv_q8_0`,
+  `rmsnorm`, `embed`, `rope`, `attn`, `q4_k` are TODO.
+- **CU unlock state on the test board is ambiguous** (KFD reports 24 CU;
+  `SPI_PG_ENABLE_STATIC_WGP_MASK` = 0x1f) — an outstanding hardware experiment.
+- **`tui_hud.inc` temperature/P-state** still routes through NVIDIA RM paths;
+  the AMD shims make it assemble but the HUD is not yet wired to
+  `driver_query_telemetry`.
+
+## Current working features
+
+- `make TARGET=amd-gfx1013` builds the kernel pack. (No ARM64/EFI output.)
+- `make -C kernels/gfx1013 verify` passes.
+- `baremetal/tests/amd_driver_smoke.asm` passes.
+- All upstream NVIDIA/CPU targets still build unchanged.
+
+## Known bugs
+
+- None open in the AMD driver logic (the two found by the smoke test — a
+  `bitmask(n)` off-by-one and a child-table pointer clobber — are fixed).
+- Started up: `amd_gpuvm_walk` reports `leaf_bytes` 4096 for all leaves (2 MiB
+  blocks are deliberately not emitted yet).
+
+## Build status
+
+| artefact | command | result |
+|---|---|---|
+| gfx1013 kernel pack | `make -C 00-engine/kernels/gfx1013` | ✅ builds |
+| kernel pack verify | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS (3 kernels) |
+| driver smoke test | see `README.md` | ✅ exit 0 |
+| `make TARGET=amd-gfx1013` | `00-engine` | 🟡 kernel pack only |
+| AMD `BOOTX64.EFI` | `make -C 00-engine/baremetal TARGET=amd-gfx1013` | ❌ NVIDIA staging |
+
+## Test status
+
+- Unit/functional: driver logic ✅ (host). ISA structure ✅ (disassembler).
+- Hardware: **none**. No BC-250 silicon validation of this port yet.
+
+## Hardware verification status
+
+**Not verified.** The test board
+(`ssh bc250@192.168.50.222`) has been used read-only for register/discovery
+ground truth. No code from this port has run on it.
+
+## Immediate next steps
+
+1. Implement Phase 4 (`TODO.md` P0): PSP/RLC/MEC init + AQL queue in
+   `drivers/amd_gfx1013/`, or path validations through `ROCm` *as a one-off test*.
+2. Make the baremetal build target-general (manifest/blobs/ISO) so an AMD
+   `BOOTX64.EXE` can be produced.
+3. Settle the 24-vs-40 CU question on the board with a controlled test.
+4. Add `k_gemv_q8_0` + `k_rmsnorm` and re-run the pack verifier.
