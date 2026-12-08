@@ -1,0 +1,15 @@
+[ 3559.412818] pspc: armed on psp_cmd_submit_buf (cmd at %rdx)
+[ 3559.412841] pspc: adev=ffff8bb754a00000 psp=ffff8bb754a3eaa8
+[ 3559.412847] pspc: psp sos size=0 addr=0000000000000000 | toc size=0 addr=0000000000000000
+[ 3559.412853] pspc: psp tmr_mc_addr=0xf41f800000 cmd_buf_mem=ffffd0831ffed000
+[ 3559.412858] pspc: firmware.load_type=1 max_ucodes=73
+[ 3559.412862] pspc: ucode[1] id=1(SDMA0) fw=ffff8bb74acd03e0 size=33536 mc=0x680000
+[ 3559.412868] pspc: ucode[2] id=2(SDMA1) fw=ffff8bb74acd0740 size=33536 mc=0x689000
+[ 3559.412873] pspc: ucode[12] id=12(CP_CE) fw=ffff8bb74acd7980 size=263040 mc=0x692000
+[ 3559.412878] pspc: ucode[13] id=13(CP_PFP) fw=ffff8bb74acd2da0 size=263168 mc=0x6d3000
+[ 3559.412882] pspc: ucode[14] id=14(CP_ME) fw=ffff8bb74acd7ea0 size=263168 mc=0x714000
+[ 3559.412886] pspc: ucode[26] id=26(CP_MEC1) fw=ffff8bb74acd0f60 size=267440 mc=0x755000
+[ 3559.412890] pspc: ucode[27] id=27(CP_MEC1_JT) fw=ffff8bb74acd0f60 size=896 mc=0x797000
+[ 3559.412894] pspc: ucode[28] id=28(CP_MEC2) fw=ffff8bb74acd0d60 size=267440 mc=0x798000
+[ 3559.412898] pspc: ucode[29] id=29(CP_MEC2_JT) fw=ffff8bb74acd0d60 size=896 mc=0x7da000
+[ 3559.412902] pspc: ucode[50] id=50(RLC_G) fw=ffff8bb74acd7100 size=25088 mc=0x7db000
