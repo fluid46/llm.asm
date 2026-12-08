@@ -47,6 +47,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_dispatch
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -684,6 +685,53 @@ test_map_range:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 2i. AQL kernel dispatch onto the ring
+; ---------------------------------------------------------------------------
+test_dispatch:
+    ; ring buffer used as the AQL queue (identity VA == buffer address)
+    lea rax, [aql_ring]
+    mov [amd_aql_ring_base], rax
+    mov dword [amd_aql_wptr], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov rdi, 0x0000000012340000      ; kernel object
+    mov rsi, 0x00000000abcd0000      ; kernarg
+    mov rdx, 0x00000000beef0000      ; completion
+    mov ecx, 7                       ; grid_x
+    mov r8d, 64                      ; wg_x
+    call amd_kernel_dispatch
+    test eax, eax
+    jz .fail
+    ; wptr advanced by one packet
+    cmp dword [amd_aql_wptr], 16
+    jne .fail
+    ; packet header = kernel dispatch (2) | barrier (1<<8)
+    lea rbx, [aql_ring]
+    movzx eax, word [rbx+0]
+    cmp eax, 0x0102
+    jne .fail
+    ; kernel object / kernarg / completion fields
+    cmp dword [rbx+32], 0x12340000
+    jne .fail
+    cmp dword [rbx+40], 0xabcd0000
+    jne .fail
+    cmp dword [rbx+56], 0xbeef0000
+    jne .fail
+    ; workgroup + grid
+    movzx eax, word [rbx+4]
+    cmp eax, 64
+    jne .fail
+    cmp dword [rbx+12], 7
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_disp]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -866,6 +914,7 @@ msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
+msg_disp:     db "FAIL: amd_kernel_dispatch", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -906,3 +955,4 @@ fw_mec:             resb 0x200
 fw_rlc:             resb 0x200
 desc2:              resq 6
 gpu_arena2:         resb 16*4096
+aql_ring:           resb 4096

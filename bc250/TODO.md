@@ -37,7 +37,9 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 - [~] **P0-5a Bring-up orchestration.** `amd_bringup.asm` wires all primitives in
       order with stage codes; walked on a synthetic BAR0. *Remaining:* feed it
       real firmware from the ESP and run it on hardware.
-- [ ] **P0-5 First executed kernel on the BC-250.** Dispatch `k_swiglu` via the
+- [~] **P0-5 First executed kernel on the BC-250.** *Done:* `amd_kernel_dispatch`
+      places and submits an AQL packet (unit-tested). *Remaining:* stage the
+      kernel pack (`KERNELS.BIN`) into GTT, identity-map it, and run on hardware. Dispatch `k_swiglu` via the
       HAL and DMA-read back a known result. This is the `M2 PASS` milestone.
 - [x] **P0-6 40 CU from the HAL.** `amd_enable_all_cus` sets
       `CC_GC_SHADER_ARRAY_CONFIG`, `SPI_PG_ENABLE_STATIC_WGP_MASK=0x1f` and

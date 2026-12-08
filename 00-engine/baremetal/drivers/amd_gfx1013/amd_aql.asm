@@ -235,3 +235,54 @@ api amd_aql_submit
     mov eax, 1
     pop r12
     ret
+; ----------------------------------------------------------------------------
+; amd_kernel_dispatch(rdi = kernel_object VA (the .kd descriptor), rsi = kernarg
+;                     VA, rdx = completion signal VA, ecx = grid_x,
+;                     r8d = workgroup_x) -> eax = 1 submitted / 0 not ready
+; Places a 64-byte AQL kernel-dispatch packet at the current ring write pointer,
+; then advances the write pointer by 16 dwords (one packet).
+; ----------------------------------------------------------------------------
+api amd_kernel_dispatch
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                     ; kernel object
+    mov r13, rsi                     ; kernarg
+    mov r14, rdx                     ; completion
+    mov r15d, ecx                    ; grid_x
+    mov ebx, r8d                     ; wg_x
+
+    mov rax, [amd_aql_ring_base]
+    test rax, rax
+    jz .fail
+    mov ecx, [amd_aql_wptr]
+    shl ecx, 2                       ; wptr (dwords) -> bytes
+    add rax, rcx
+    mov rdi, rax                     ; packet address
+    mov rsi, r12
+    mov rdx, r13
+    mov ecx, r15d
+    mov r8d, 1
+    mov r9d, ebx
+    mov r10d, 1
+    mov r11, r14
+    call amd_aql_dispatch
+    test eax, eax
+    jz .fail
+    ; submit one packet (16 dwords); driver_submit_compute advances the wptr
+    mov rdi, rax
+    mov esi, 16
+    call driver_submit_compute
+    mov eax, 1
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret

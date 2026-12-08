@@ -69,6 +69,9 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
   not abort boot) + `amd_build_ctx`; `gpu_probe` allocates the queue structures
   and calls `amd_gpu_bringup`, printing the stage code. `load_file` accepts a
   zero expected size so `AMD_FW.BIN` can be any length.
+- **Kernel dispatch** `amd_kernel_dispatch`: places a 64-byte AQL packet at the
+  ring write pointer and submits it; unit-tested (header/kernel_object/kernarg/
+  completion/grid/wg fields, wptr advance).
 - **Bring-up orchestration** `amd_bringup.asm`: `amd_gpu_bringup(ctx)` runs the
   12 stages (40CU → RLC → autoload → PFP/CE/MEC → CP enable → GPUVM → AQL) and
   returns a precise stage code. Walked successfully on a synthetic BAR0.
