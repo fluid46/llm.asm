@@ -64,6 +64,7 @@ amd_marker_name:
 ; \LLMDIAG / \LLMPSP: per-cycle mode switches read from the ESP.
 amd_diag_name:      dw __utf16__(`LLMDIAG`),0
 amd_psp_flag_name:  dw __utf16__(`LLMPSP`),0
+amd_psp_fw_flag_name: dw __utf16__(`LLMPSPFW`),0
 
 ; Limine remembers the last booted entry in this variable (GUID and byte-string
 ; encoding copied from limine common/menu.c:34 and its set_variable call). The

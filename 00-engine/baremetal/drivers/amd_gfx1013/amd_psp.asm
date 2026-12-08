@@ -39,7 +39,8 @@
 %define AMD_PSP_CMD_LOAD_TOC     0x20
 %define AMD_PSP_CMD_AUTOLOAD_RLC 0x21
 %define AMD_PSP_FW_TYPE_RLC_G    8              ; psp_gfx_fw_type
-%define AMD_PSP_POLL_ITERS       200000
+%define AMD_PSP_POLL_ITERS       4000000        ; PSP commands are not instant:
+                                               ; SETUP_TMR reserves megabytes of TMR
 %define AMD_PSP_SETTLE_ITERS     500000        ; ~20 ms of pause at ~3 GHz
 
 ; ----------------------------------------------------------------------------
@@ -209,7 +210,9 @@ api amd_psp_submit
     mov edi, AMD_MP0_C2PMSG_67
     call amd_wreg32
 
-    ; poll our own fence memory for the value the PSP writes
+    ; Poll our own fence memory for the value the PSP writes. Each iteration
+    ; waits a little rather than spinning purely on MMIO traffic: the PSP is
+    ; firmware on its own clock and needs real time for a 4 MiB TMR.
     mov ecx, AMD_PSP_POLL_ITERS
 .poll:
     test ecx, ecx
@@ -217,7 +220,13 @@ api amd_psp_submit
     mov eax, [r15]
     cmp eax, ebx
     je .ok
+    push rcx
+    mov ecx, 200
+.delay:
     pause
+    dec ecx
+    jnz .delay
+    pop rcx
     dec ecx
     jmp .poll
 .ok:

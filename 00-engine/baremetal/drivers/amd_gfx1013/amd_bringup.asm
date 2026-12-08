@@ -205,6 +205,18 @@ api amd_gpu_bringup
     cmp ebx, 1
     jne .fail_tmr
 
+    ; --- b: load the RLC image ourselves (opt-in: \LLMPSPFW) ---
+    ; The working Linux boot used the RLC *backdoor* autoload (fw_load_type=3),
+    ; where the PSP's own sOS already carries the graphics images and only needs
+    ; a TMR to place them in - no LOAD_TOC, no LOAD_IP_FW. Sending LOAD_IP_FW
+    ; without the TOC is what wedged the previous cycle (marker 0x8b7 then
+    ; silence), so it is opt-in while the autoload path is tried first.
+    mov edi, 0x8b8                   ; marker: reached the firmware step decision
+    call amd_boot_marker
+    lea rdi, [amd_psp_fw_flag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .skip_ipfw
     ; --- b: copy the RLC microcode into low memory and load it as RLC_G ---
     ; AMD_FW.BIN lives wherever AllocatePool put it (above the aperture), so the
     ; microcode is copied down first. Layout comes from amd_fw_parse.
@@ -236,7 +248,7 @@ api amd_gpu_bringup
     pop rdi
     cmp ebx, 1
     jne .fail_ipfw
-
+.skip_ipfw:
     ; --- c: tell the PSP to start the RLC ---
     mov rdi, [amd_psp_ring_ptr]
     mov esi, 0x1000
@@ -552,7 +564,10 @@ api amd_gpu_bringup
     call amd_boot_marker
     pop rdi
     ret
-.fail_tmr:      mov eax, 0x39
+.fail_tmr:      mov eax, 0x39                   ; TMR fence timeout
+    cmp ebx, 3
+    jne .out
+    mov eax, 0x3b                   ; TMR rejected (non-zero PSP status)
     jmp .out
 .fail_ipfw:     mov eax, 0x3a
     jmp .out
@@ -560,7 +575,16 @@ api amd_gpu_bringup
     jmp .out
 .fail_fence:    mov eax, 0x36
     jmp .out
-.fail_status:   mov eax, 0x37
+.fail_status:
+    ; Record the PSP's own status word (cmd buf +864) as a marker payload, so the
+    ; rejection reason is readable from the ESP instead of guessed.
+    mov rsi, [amd_psp_cmd_ptr]
+    mov esi, [rsi+864]
+    mov edi, 0x8c2
+    push rax
+    call amd_boot_marker_val
+    pop rax
+    mov eax, 0x37
     jmp .out
 .fail_rom:      mov eax, 0x35
     jmp .out

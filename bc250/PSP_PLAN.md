@@ -75,7 +75,30 @@ Command buffer (`struct psp_gfx_cmd_resp`, 1 KiB, 4 KiB aligned):
 | 6.4 GiB ring | **silently ignored** | tag-4 dump: `C2PMSG_69/70 = 0x1_800BA000`, fence never written |
 | ring below the aperture | **processed** | `amd_alloc_low` -> `0x1FFFD000`; fence written, `resp.status == 0` |
 | `AUTOLOAD_RLC` alone | accepted, RLC stays in ROM | `RLC_GPM_STAT[22]` never cleared |
-| `SETUP_TMR` + `LOAD_IP_FW(RLC_G)` + `AUTOLOAD_RLC` | **wedged the bus** | last marker on disk tells which step |
+| `SETUP_TMR` | **accepted** | marker `0x8b7` (result 1), TMR below the aperture |
+| `LOAD_IP_FW(RLC_G)` without `LOAD_TOC` | **wedged the bus** | marker `0x8b7` then silence |
+| `SETUP_TMR` then `AUTOLOAD_RLC` | **rejected, cleanly** | marker `0xf037`, `C2PMSG_67 = 0x20` (both frames consumed) |
+
+### Last cycle's state (tag-4 dump)
+
+```
+MP0_SMN_C2PMSG_81 = 0x002b4ba6   non-zero -> sOS IS alive (psp_v11_0_is_sos_alive)
+MP0_SMN_C2PMSG_67 = 0x00000020   two frames consumed: SETUP_TMR and AUTOLOAD_RLC
+MP0_SMN_C2PMSG_69 = 0x1fffd000   ring, inside the 512 MiB aperture
+RLC_CNTL          = 0            RLC never enabled
+RLC_GPM_STAT      = 0x00f40016   still RLC_EXEC_ROM_CODE: no microcode running
+```
+
+So the PSP accepts a TMR and then **refuses `AUTOLOAD_RLC` with a status** - it has
+nothing to autoload, because the graphics firmware was never placed in the TMR.
+`LOAD_IP_FW` without a prior `LOAD_TOC` does not work either (it wedged).
+
+**Conclusion: `GFX_CMD_ID_LOAD_TOC` (0x20) is the missing command.** It carries the
+TOC that the sOS itself embeds (the driver copies it out of `psp_11_0_8_sos.bin`
+via `adev->psp.toc`), tells the PSP where the IP images belong in the TMR, and is
+what makes `LOAD_IP_FW` legal. The PSP's own status word for the rejected
+autoload is now written as marker `0x8c2`, so the next cycle reads it rather than
+guessing.
 
 ### Facts that replaced earlier guesses
 

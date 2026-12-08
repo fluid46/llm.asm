@@ -41,6 +41,9 @@ amd_boot_marker:
 amd_boot_marker_val:
 amd_reg_dump:
     ret
+amd_file_exists:                     ; loader-only in the real image
+    xor eax, eax
+    ret
 ; amd_lowmem is loader-only (uses boot services); the bring-up calls it via a
 ; stub here so the driver logic still links on the host.
 amd_alloc_low:
@@ -1113,6 +1116,7 @@ amd_psp_ring_ptr:   resq 1
 amd_psp_cmd_ptr:    resq 1
 amd_psp_fence_ptr:  resq 1
 amd_psp_fw_type_tmp: resd 1
+amd_psp_fw_flag_name: dw 0,0
 amd_psp_tmr_ptr:    resq 1
 amd_psp_fwcopy_ptr: resq 1
 gpu_arena:          resb 8*4096
