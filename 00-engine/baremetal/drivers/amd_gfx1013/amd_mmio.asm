@@ -102,6 +102,57 @@ api amd_broadcast_all
     mov edi, AMD_MM_GRBM_GFX_INDEX
     jmp amd_wreg32
 
+; ----------------------------------------------------------------------------
+; amd_enable_all_cus() -> eax = 1
+; Program the gfx1013 registers that expose all 40 CUs on the BC-250. Enabling
+; all 40 requires BOTH the enumeration mask and the dispatch gate (duggasco;
+; bc250/RESEARCH.md evidence #1):
+;   * CC_GC_SHADER_ARRAY_CONFIG     - enumeration; inactive-WGP field is [31:16]
+;   * GC_USER_SHADER_ARRAY_CONFIG   - driver/VBIOS inactive-WGP field [31:16]
+;   * SPI_PG_ENABLE_STATIC_WGP_MASK - dispatch gate, one bit per WGP, per array
+;   * RLC_PG_ALWAYS_ON_WGP_MASK     - keep every WGP powered
+; 0xffe00000 in the CC inactive field enables WGPs 0-4, and is exactly the dword
+; observed at offset 0x226f on the live unlocked BC-250.
+; NOTE: fused-off CUs can be defective; callers gate this on an opt-in flag
+; (amd_enable_cus) instead of assuming every board tolerates it.
+; ----------------------------------------------------------------------------
+api amd_enable_all_cus
+    push rbx
+    mov edi, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    call amd_rreg32
+    and eax, 0x0000ffff
+    or eax, 0xffe00000
+    mov esi, eax
+    mov edi, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    call amd_wreg32
+    mov edi, AMD_MM_GC_USER_SHADER_ARRAY_CONFIG
+    call amd_rreg32
+    and eax, 0x0000ffff
+    mov esi, eax
+    mov edi, AMD_MM_GC_USER_SHADER_ARRAY_CONFIG
+    call amd_wreg32
+    xor ebx, ebx
+.arrays:
+    mov edi, ebx
+    shr edi, 1                            ; SE
+    mov esi, ebx
+    and esi, 1                            ; SA
+    xor edx, edx
+    call amd_select_se_sh
+    mov esi, AMD_SPI_WGP_MASK
+    mov edi, AMD_MM_SPI_PG_ENABLE_STATIC_WGP_MASK
+    call amd_wreg32
+    mov esi, AMD_SPI_WGP_MASK
+    mov edi, AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK
+    call amd_wreg32
+    inc ebx
+    cmp ebx, AMD_MAX_SHADER_ENGINES * AMD_MAX_SH_PER_SE
+    jb .arrays
+    call amd_broadcast_all
+    mov eax, 1
+    pop rbx
+    ret
+
 ; edi = value -> eax = population count
 api amd_popcount
     xor eax, eax

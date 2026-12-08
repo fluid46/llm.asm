@@ -120,6 +120,14 @@ api driver_init_hw
     test eax, eax
     jz .fail
 
+    ; Stage 2b: optionally expose all 40 CUs before any queue is programmed.
+    ; Gated on amd_enable_cus because a fused-off CU can be defective.
+    mov eax, [amd_enable_cus]
+    test eax, eax
+    jz .no_cu_unlock
+    call amd_enable_all_cus
+.no_cu_unlock:
+
     ; Stage 3: publish the usable pool. The BC-250 has no dedicated local VRAM;
     ; the model pool is the shared GTT window the loader discovered.
     mov rax, [m1_usable_fb]

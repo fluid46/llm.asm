@@ -38,8 +38,17 @@ stands. Update it at every meaningful milestone and commit it.
   - `state.inc` — AMD state block (guarded by `-DGPU_TARGET_GFX1013`)
   - `loader.asm` — target-guarded driver `%include`s (NVIDIA path byte-identical)
 - **Driver logic test** `baremetal/tests/amd_driver_smoke.asm`: passes (exit 0) on
-  the dev host for popcount, CU decode (40/40 and 24-enum/40-dispatch), GPUVM
-  map/walk (incl. remap rejection and unmapped fault), telemetry decode, allocator.
+  the dev host for popcount, CU decode (40/40 and 24-enum/40-dispatch), **40 CU
+  unlock register programming**, GPUVM map/walk (incl. remap rejection and
+  unmapped fault), telemetry decode, allocator.
+- **GUEST/`-f bin` integration check** `baremetal/tests/amd_probe_binfmt.asm`:
+  the AMD driver compiles in the loader's flat-binary form (no `global`, no
+  `bits` directive) with stub loader symbols.
+- **40 CU unlock in the HAL**: `amd_enable_all_cus` programs
+  `CC_GC_SHADER_ARRAY_CONFIG`, `GC_USER_SHADER_ARRAY_CONFIG`,
+  `SPI_PG_ENABLE_STATIC_WGP_MASK` and `RLC_PG_ALWAYS_ON_WGP_MASK` (gated on the
+  `amd_enable_cus` opt-in because fused-off CUs can be defective). Unit-tested;
+  **not yet run on silicon**.
 - **Native gfx1013 ISA kernel pack** `00-engine/kernels/gfx1013/`: `k_swiglu`,
   `k_argmax_p1`, `k_argmax_p2` assemble and pass `make verify`.
 
@@ -79,6 +88,8 @@ stands. Update it at every meaningful milestone and commit it.
 | gfx1013 kernel pack | `make -C 00-engine/kernels/gfx1013` | ✅ builds |
 | kernel pack verify | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS (3 kernels) |
 | driver smoke test | see `README.md` | ✅ exit 0 |
+| GUEST/`-f bin` compile | `nasm -f bin tests/amd_probe_binfmt.asm` | ✅ compiles |
+| NVIDIA regression | `make TARGET=nvidia-ga10x linux verify-static` | ✅ builds + static-verifies (unchanged) |
 | `make TARGET=amd-gfx1013` | `00-engine` | 🟡 kernel pack only |
 | AMD `BOOTX64.EFI` | `make -C 00-engine/baremetal TARGET=amd-gfx1013` | ❌ NVIDIA staging |
 

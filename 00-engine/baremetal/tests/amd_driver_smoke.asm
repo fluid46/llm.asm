@@ -32,6 +32,7 @@ global _start
 _start:
     call test_popcount
     call test_cu_config
+    call test_cu_unlock
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -99,6 +100,57 @@ test_cu_config:
     ret
 .fail:
     lea rdi, [msg_cu]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+; 2b. 40 CU unlock register programming
+; ---------------------------------------------------------------------------
+test_cu_unlock:
+    ; Start from the stock (harvested, gated) state and unlock it.
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    mov dword [rbx+rax*4], 0xfff80000
+    mov eax, AMD_MM_GC_USER_SHADER_ARRAY_CONFIG
+    mov dword [rbx+rax*4], 0x00000000
+    mov eax, AMD_MM_SPI_PG_ENABLE_STATIC_WGP_MASK
+    mov dword [rbx+rax*4], 0x00000007
+    mov eax, AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK
+    mov dword [rbx+rax*4], 0x00000007
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    call amd_enable_all_cus
+    test eax, eax
+    jz .fail
+
+    ; CC inactive-WGP field must now be 0xffe0 (WGPs 0-4 enabled)
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    mov edx, [rbx+rax*4]
+    shr edx, 16
+    cmp edx, 0xffe0
+    jne .fail
+    mov edx, [rbx+rax*4]
+    mov eax, AMD_MM_SPI_PG_ENABLE_STATIC_WGP_MASK
+    cmp dword [rbx+rax*4], 0x1f
+    jne .fail
+    mov eax, AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK
+    cmp dword [rbx+rax*4], 0x1f
+    jne .fail
+
+    ; and the decode must now report 40 enumerated + 40 dispatchable
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [amd_cu_info]
+    call amd_detect_cu_config
+    cmp dword [amd_cu_info+AMD_CU_ENUM_CU], 40
+    jne .fail
+    cmp dword [amd_cu_info+AMD_CU_DISPATCH_CU], 40
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_cu_unlock]
     call print
     inc dword [failures]
     ret
@@ -252,6 +304,7 @@ section .data
 failures:     dd 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
+msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -260,6 +313,7 @@ section .bss
 ; --- driver state (normally in state.inc for the GUEST build) ---
 amd_bar0:           resq 1
 amd_cu_info:        resb 32
+amd_enable_cus:     resd 1
 amd_usable_fb_size: resq 1
 amd_aql_ring_base:  resq 1
 amd_aql_doorbell:   resq 1

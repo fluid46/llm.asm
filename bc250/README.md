@@ -75,6 +75,9 @@ nasm -f elf64 -I. -o build/amd_driver_smoke.o tests/amd_driver_smoke.asm
 ld -static -nostdlib -o build/amd_driver_smoke build/amd_driver_smoke.o
 ./build/amd_driver_smoke      # exit 0 = pass
 
+# AMD driver integration compile check (loader -f bin / GUEST form)
+nasm -Wall -Werror -f bin tests/amd_probe_binfmt.asm -o /tmp/amd_probe.bin
+
 # Whole-engine target (kernel pack + driver presence)
 cd 00-engine && make TARGET=amd-gfx1013
 ```

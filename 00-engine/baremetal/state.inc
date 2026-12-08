@@ -80,6 +80,7 @@ gpu_pci_id: resd 1
 ; --- AMD gfx1013 (BC-250) driver state ---
 amd_bar0:           resq 1
 amd_cu_info:        resb 32
+amd_enable_cus:     resd 1
 amd_gpuvm_desc:     resq 6
 amd_usable_fb_size: resq 1
 amd_aql_ring_base:  resq 1

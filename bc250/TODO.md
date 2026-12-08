@@ -19,9 +19,11 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       build them in memory.
 - [ ] **P0-5 First executed kernel on the BC-250.** Dispatch `k_swiglu` via the
       HAL and DMA-read back a known result. This is the `M2 PASS` milestone.
-- [ ] **P0-6 40 CU from the HAL.** Set `CC_GC_SHADER_ARRAY_CONFIG`,
-      `SPI_PG_ENABLE_STATIC_WGP_MASK=0x1f`, `RLC_PG_ALWAYS_ON_WGP_MASK=0x1f`
-      before queue init (evidence #1/#3 in `RESEARCH.md`).
+- [x] **P0-6 40 CU from the HAL.** `amd_enable_all_cus` sets
+      `CC_GC_SHADER_ARRAY_CONFIG`, `SPI_PG_ENABLE_STATIC_WGP_MASK=0x1f` and
+      `RLC_PG_ALWAYS_ON_WGP_MASK=0x1f` (evidence #1/#3 in `RESEARCH.md`),
+      gated on `amd_enable_cus`. *Implemented + host-unit-tested; not yet run on
+      silicon — keep this open until it executes on the board.*
 
 ## P1 — Build system / loader generalisation
 

@@ -43,6 +43,8 @@ runtime.
 | `make -C 00-engine/kernels/gfx1013` | ✅ builds (llvm-mc → ld.lld → pack.py) |
 | `make -C 00-engine/kernels/gfx1013 verify` | ✅ PASS — 3 kernels, structural |
 | `baremetal/tests/amd_driver_smoke.asm` | ✅ exit 0 (host x86-64) |
+| `baremetal/tests/amd_probe_binfmt.asm` | ✅ compiles (`-f bin`, GUEST form) |
+| `make TARGET=nvidia-ga10x linux verify-static` | ✅ unchanged (regression check) |
 | `make TARGET=amd-gfx1013` | 🟡 kernel pack only (no EFI yet) |
 | Verified on BC-250 silicon | ❌ **nothing** |
 | Full LLM inference | ❌ |
@@ -67,6 +69,7 @@ Also unfinished: target-general firmware/manifest staging (P1-1) so an AMD
 - `00-engine/targets/amd-gfx1013.mk`
 - `00-engine/baremetal/drivers/amd_gfx1013/{amd_regs.inc,amd_mmio.asm,amd_gpuvm.asm,amd_hal.asm,amd_probe.inc,pci_ids.inc,amd_data.inc,README.md}`
 - `00-engine/baremetal/tests/amd_driver_smoke.asm`
+- `00-engine/baremetal/tests/amd_probe_binfmt.asm`
 - `00-engine/kernels/gfx1013/{kernels_gfx1013.s,pack.py,verify.py,Makefile,README.md}`
 - `bc250/{README.md,PROJECT_STATUS.md,ARCHITECTURE.md,RESEARCH.md,TODO.md,HANDOVER.md}`
 - `00-engine/PORTING_BC250.md`

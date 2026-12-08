@@ -1,0 +1,64 @@
+; ============================================================================
+; baremetal/tests/amd_probe_binfmt.asm - integration compile check
+;
+; The AMD driver is assembled TWICE: standalone-ish (GUEST undefined, used by
+; amd_driver_smoke.asm) and inside the loader (GUEST defined, -f bin). This
+; harness exercises the -f bin / GUEST path with stub console + state symbols so
+; a plain build catches macro clashes, duplicate `global`s and undefined
+; symbols without needing the whole UEFI image (which still needs NVIDIA-shaped
+; manifest/blob staging - see bc250/TODO.md P1-1).
+;
+;   nasm -Wall -Werror -f bin tests/amd_probe_binfmt.asm -o /tmp/amd_probe.bin
+; ============================================================================
+
+bits 64
+default rel
+%define GUEST 1
+
+; --- stub console / loader symbols the driver calls ---
+puts:   ret
+hex:    ret
+nl:     ret
+%macro say 1
+    ; no-op in the compile check
+%endmacro
+
+align 8, db 0
+pci_list:   times 64 db 0
+pci_count:  dd 1
+gpu_ecam:   dq 0
+gpu_pci_id: dd 0
+gpu_name_ptr: dq 0
+gpu_arch_ptr: dq 0
+gpu_tdp_ptr:  dq 0
+gpu_bar0:   dq 0
+gpu_bar1:   dq 0
+gpu_bar3:   dq 0
+
+; --- AMD driver state (normally in state.inc) ---
+amd_bar0:           dq 0
+amd_cu_info:        times 32 db 0
+amd_enable_cus:     dd 0
+amd_gpuvm_desc:     times 48 db 0
+amd_usable_fb_size: dq 0
+amd_aql_ring_base:  dq 0
+amd_aql_doorbell:   dq 0
+amd_aql_wptr:       dq 0
+
+; --- common state the HAL touches ---
+m1_usable_fb:   dq 0
+m2_vram_base:   dq 0
+m2_vram_cur:    dq 0
+m2_vram_limit:  dq 0
+hud_temp_c:     dd 0
+hud_pstate_num: dd 0
+hud_wait_busy:  dq 0
+hud_wait_tot:   dq 0
+
+; --- driver under test (GUEST form: no `global`, no bits directive) ---
+%include "hal/gpu_ops.inc"
+%include "drivers/amd_gfx1013/amd_mmio.asm"
+%include "drivers/amd_gfx1013/amd_gpuvm.asm"
+%include "drivers/amd_gfx1013/amd_hal.asm"
+%include "drivers/amd_gfx1013/amd_probe.inc"
+%include "drivers/amd_gfx1013/amd_data.inc"
