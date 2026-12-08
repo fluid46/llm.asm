@@ -37,6 +37,10 @@
 
 %include "drivers/amd_gfx1013/amd_regs.inc"
 
+; PSP trusted memory region. The driver reserves the same 4 MiB
+; (`reserve 0x400000 from 0xf41f800000 for PSP TMR`).
+%define AMD_PSP_TMR_SIZE 0x400000
+
 ; bring-up context (qwords unless noted)
 %define BC_PFP_PTR       0
 %define BC_PFP_LEN       8
@@ -162,7 +166,11 @@ api amd_gpu_bringup
     ; TMR + a low copy of the RLC microcode: the PSP reads both, so they must be
     ; inside the same aperture as the ring, not wherever AllocatePool put the
     ; firmware blob.
-    mov edi, 0x4000
+    ; The TMR size offered to the PSP and the size allocated for it must be the
+    ; same. They were not (16 KiB allocated, 4 MiB declared), so the PSP wrote
+    ; four megabytes starting inside a sixteen kilobyte region - memory damage
+    ; that looked exactly like a bus hang.
+    mov edi, AMD_PSP_TMR_SIZE
     lea rsi, [amd_psp_tmr_ptr]
     call amd_alloc_low
     test eax, eax
@@ -190,7 +198,7 @@ api amd_gpu_bringup
     mov rdx, [amd_psp_cmd_ptr]
     mov rcx, [amd_psp_fence_ptr]
     mov r8, [amd_psp_tmr_ptr]
-    mov r9d, 0x400000
+    mov r9d, AMD_PSP_TMR_SIZE
     call amd_psp_setup_tmr
     mov ebx, eax
     call .tmr_marker

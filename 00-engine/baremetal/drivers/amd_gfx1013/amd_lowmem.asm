@@ -52,6 +52,8 @@ api amd_alloc_low
     mov [r13], rax
     mov eax, 1
     jmp .out
+; NOTE: callers must never declare a larger region to the PSP than they
+; allocated here - the PSP writes what it is told it owns.
 .fail:
     xor eax, eax
 .out:
