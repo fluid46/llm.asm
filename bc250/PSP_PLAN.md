@@ -4,6 +4,46 @@ Written 2026-12-08, after the measurements in `RESEARCH.md` ("Register BAR",
 "First silicon register truth", "Reference trace"). Everything here is either
 verified on this board or quoted from the amdgpu source; nothing is assumed.
 
+> ## CORRECTION (2026-12-08, later the same day)
+>
+> The original conclusion below — "LOAD_TOC is the missing command" — is wrong.
+> Reading the board's own kernel source settles it:
+>
+> * The part is `CHIP_CYAN_SKILLFISH` `0x13FE`, which sets
+>   `AMD_APU_IS_CYAN_SKILLFISH2`.
+> * That selects `psp_early_init`'s `IP_VERSION(11,0,8)` case, which sets
+>   `psp->autoload_supported = false` and calls `psp_v11_0_8_set_psp_funcs()`.
+> * The `psp_v11_0_8` funcs table (`psp_v11_0_8.c`) has **no `init_microcode`**,
+>   so `psp_init_microcode()` is a no-op: the kernel loads **no SOS**, so
+>   `psp->toc.start_addr` stays NULL and **`psp_load_toc()` / `LOAD_TOC` are
+>   never called**. Softened by measurement: the live
+>   `amdgpu_firmware_info` shows `SOS feature version: 0` and
+>   `TOC feature version: 0`.
+> * With `autoload_supported == false`, `psp_load_non_psp_fw()` never calls
+>   `psp_rlc_autoload_start()`, so **`AUTOLOAD_RLC` is never sent either**. The
+>   board's clean `0xf037` refusal was the hardware agreeing.
+>
+> The working path is therefore:
+>
+> ```
+> SETUP_TMR (4 MiB, PSP_TMR_ALIGNMENT)   GFX_CMD_ID_SETUP_TMR (0x05)
+> LOAD_IP_FW each image                  GFX_CMD_ID_LOAD_IP_FW (0x06)
+> gfx rlc_start  -> RLC_CNTL.RLC_ENABLE_F32 = 1
+> ```
+>
+> The concrete defect that hid behind "LOAD_TOC": our `SETUP_TMR` payload was
+> only `{lo, hi, size}`; amdgpu's `psp_prep_tmr_cmd_buf` also sets
+> `bitfield.virt_phy_addr = 1` and `system_phy_addr`. That, plus a page-only
+> TMR alignment, is the plausible cause of the `LOAD_IP_FW` bus wedge. Fixed in
+> `amd_psp.asm` / `amd_lowmem.asm`; `amd_bringup.asm`'s PSP path now stops the
+> RLC, disables CG/PG, sets SPM VMID `0xf`, and calls `rlc_start` instead of
+> `AUTOLOAD_RLC`.
+>
+> Host-side proof: `tests/amd_psp_sim.asm` (run `make -C 00-engine/baremetal
+> amd-tests`) models exactly this path and asserts it; `tests/amd_driver_smoke.asm`
+> byte-checks the `SETUP_TMR` / `LOAD_IP_FW` command buffers. The rest of this
+> file is kept for the protocol/measurement detail, which is still accurate.
+
 ## Why the PSP
 
 | path | result on this board |

@@ -298,3 +298,47 @@ Two results that change the code:
 - **`RLC_RLCS_BOOTLOAD_STATUS` is 0 even on a working GPU.** The old stage-5 wait
   on `BOOTLOAD_COMPLETE` was wrong; it is now diagnostic-only (and this is proof,
   not a guess).
+
+## The working RLC path, from the board's own kernel source (2026-12-08)
+
+This replaces the earlier "PSP autoload / LOAD_TOC" reading, which was a
+misdiagnosis. The authoritative chain:
+
+| fact | source |
+|---|---|
+| part is `CHIP_CYAN_SKILLFISH` `0x13FE` | `amdgpu_drv.c` PCI table |
+| `0x13FE` sets `AMD_APU_IS_CYAN_SKILLFISH2` | `amdgpu_device_init_apu_flags()` |
+| `IP_VERSION(11,0,8)` then sets `autoload_supported = false` | `psp_early_init()` |
+| the 11.0.8 funcs table has no `init_microcode` | `psp_v11_0_8.c` |
+| `psp_init_microcode()` is a macro that returns 0 when the op is NULL | `amdgpu_psp.h` |
+| no `init_microcode` => no SOS => `toc.start_addr` NULL => no `LOAD_TOC` | `psp_tmr_init()` |
+| `autoload_supported` false => `psp_rlc_autoload_start()` never called | `psp_load_non_psp_fw()` |
+| path is `SETUP_TMR` -> `LOAD_IP_FW` -> `rlc.start()` | `psp_load_fw()` + `gfx_v10_0_rlc_resume()` |
+
+**Live confirmation on the board** (`/sys/kernel/debug/dri/0000:01:00.0/amdgpu_firmware_info`, saved as `reference/amdgpu-firmware-info-2026-12-08.txt`):
+`SOS feature version: 0`, `TOC feature version: 0`, and the gfx image versions
+match our blobs (PFP `0x94`, ME `0x63`, CE `0x25`, RLC `0x0d`, MEC `0x90`,
+SDMA `0x34`).
+
+**The concrete bug this exposed.** Our `SETUP_TMR` payload was `{lo,hi,size}`;
+amdgpu's `psp_prep_tmr_cmd_buf()` also writes `bitfield.virt_phy_addr = 1` and
+`system_phy_addr_lo/hi`. The TMR was also only page-aligned, while amdgpu uses
+`PSP_TMR_ALIGNMENT` (1 MiB). Either can make the PSP place the IP image at the
+wrong TMR base; the `LOAD_IP_FW` bus wedge is consistent with that. Both are
+fixed; `RLC_GPM_STAT[22]` in the working state is `0` with `RLC_CNTL[0] = 1`,
+which the bring-up now targets directly.
+
+**Host tests** (no board needed):
+
+* `tests/amd_driver_smoke.asm` — byte-checks `SETUP_TMR` (including
+  `virt_phy_addr`/`system_phy_addr`) and `LOAD_IP_FW`. Proven to fail when the
+  new fields are removed.
+* `tests/amd_psp_sim.asm` — a synthetic BAR5 + PSP command state machine + RLC
+  model that runs the real `amd_gpu_bringup` in PSP mode, prints a verbose MMIO
+  trace, and asserts this whole sequence. Run `make amd-tests` in
+  `00-engine/baremetal`.
+
+**Live PSP capture.** `tools/psp_capture/` is a kprobe module on
+`psp_cmd_submit_buf` for capturing the kernel's real command stream. A driver
+rebind is not a trigger on this board (every bind hangs the host — see the
+akandr `rebind-recovery` logs); the module must load ahead of amdgpu.

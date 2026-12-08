@@ -71,3 +71,20 @@ Steps:
 - [ ] kprobe module hooking `psp_cmd_submit_buf` (args in `regs->dx`), dumping `cmd_id` + payload to a debugfs/trace sink.
 - [ ] Load + trigger (rebind or early-load), capture, save to `bc250/reference/psp-trace-YYYY-MM-DD.txt`.
 - [ ] Calibrate the Task 2 model from the trace; replay.
+
+---
+
+## Status (2026-12-08)
+
+- **Task 1 — done.** `tests/amd_driver_smoke.asm` byte-checks the `SETUP_TMR`
+  and `LOAD_IP_FW` payloads; verified to fail when the
+  `virt_phy_addr`/`system_phy_addr` fields are removed.
+- **Task 2 — done.** `tests/amd_psp_sim.asm` runs the real `amd_gpu_bringup` in
+  PSP mode against a synthetic PSP/RLC model, prints the trace, and asserts
+  stage 0 + `RLC_GPM_STAT[22]==0` + `RLC_CNTL[0]==1` + no `AUTOLOAD_RLC` + no
+  GPM-port writes. `make -C 00-engine/baremetal amd-tests` runs it.
+- **Task 3 — module done, capture pending a safe trigger.** `tools/psp_capture/`
+  builds and arms on the board. The boot-time capture needs the module in the
+  initramfs ahead of amdgpu; a driver rebind is unsafe (hangs the host). The
+  live firmware-state oracle (debugfs) is recorded in
+  `bc250/reference/amdgpu-firmware-info-2026-12-08.txt`.
