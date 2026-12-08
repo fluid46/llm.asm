@@ -13,7 +13,7 @@ AMD Cyan Skillfish (`gfx1013`) APU found in the BC-250, targeting **bare metal**
 | `amd_mmio.asm` | `amd_mmio_init`, `amd_rreg32`, `amd_wreg32`, `amd_poll32`, `amd_select_se_sh`, `amd_broadcast_all`, `amd_popcount`, `amd_detect_cu_config` |
 | `amd_gpuvm.asm` | gfx10 4-level GPUVM arena: `amd_gpuvm_init`, `amd_gpuvm_map`, `amd_gpuvm_walk` (4 KiB leaves) |
 | `amd_hal.asm` | `driver_init_hw/alloc/dma_copy/submit_compute/wait_u64/fill_launch/query_telemetry`, `amd_aql_dispatch`, `m2_zero`/`m2_rm_control` HUD shims |
-| `amd_fw.asm` | amdgpu firmware header parser (`amd_fw_parse`), verified against the real BC-250 blobs |
+| `amd_fw.asm` | amdgpu firmware header parser (`amd_fw_parse`) + `AMD_FW.BIN` container lookup (`amd_fw_container`); verified against the real BC-250 blobs |
 | `amd_cp.asm` | CP microcode loader (`amd_cp_load_pfp/ce/mec1/mec2`), ported from `gfx_v10_0_cp_gfx_load_*_microcode` |
 | `amd_rlc.asm` | RLC ucode load / start / stop / disable CG+PG / autoload-wait / CSIB |
 | `amd_vm.asm` | GPUVM context attach + TLB invalidate (`amd_vm_attach/invalidate`), CP enable (`amd_cp_enable`), CP max-context, MEC/HQD AQL block load (`amd_hqd_load`) |

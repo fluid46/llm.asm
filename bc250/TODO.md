@@ -4,9 +4,11 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 
 ## P0 — Bare-metal GPU bring-up (blocks everything)
 
-- [ ] **P0-1 Stage the AMD firmware into the ESP** and load it in the loader
-      (`cyan_skillfish2_{me,pfp,ce,mec,rlc,sdma,sdma1}.bin`). Mirrors the
-      NVIDIA `GSP.DAT` path; needs a target-general asset step (see P1-1).
+- [~] **P0-1 Stage the AMD firmware into the ESP.** *Done:* one-file container
+      format + `baremetal/tools/amd_fw_pack.py` (packs the 7 blobs into
+      `AMD_FW.BIN`) and `amd_fw_container` lookup, verified against the real
+      blobs by `tests/amd_fw_container_test.asm`. *Remaining:* load `AMD_FW.BIN`
+      from the ESP in the loader and hand it to the HAL.
 - [~] **P0-2 PSP / RLC / MEC init in `drivers/amd_gfx1013/`.**
       *Done:* firmware header parser (`amd_fw.asm`, verified vs real blobs) and
       CP microcode load primitive (`amd_cp.asm`, port of

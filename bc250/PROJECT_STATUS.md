@@ -58,6 +58,8 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **SOC15 segment fix**: several registers (`RLC_*`, `GRBM_GFX_INDEX`, all
   `CP_*`) live in GC segment 1 (`0xa000`), not segment 0. Corrected in
   `amd_regs.inc`/`amd_cp.asm`. This was a real correctness bug.
+- **Firmware container** `amd_fw_pack.py` packs the 7 blobs into one `AMD_FW.BIN`
+  and `amd_fw_container` looks them up; verified against the real blobs.
 - **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all
   seven real BC-250 blobs via `baremetal/tests/amd_fw_parse_test.asm`
   (`pfp 0x94 / me 0x63 / ce 0x25 / mec 0x90 / rlc 0x0d / sdma 0x34`).

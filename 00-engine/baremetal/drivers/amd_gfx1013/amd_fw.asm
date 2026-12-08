@@ -137,3 +137,43 @@ api amd_fw_parse
     pop r12
     pop rbx
     ret
+; ----------------------------------------------------------------------------
+; amd_fw_container(rdi = container, esi = id) -> rax = blob ptr, rdx = blob size
+;   rax = 0 on invalid container / out-of-range id.
+; Container format: magic 'AMDF', version, count, total_size, then {off,size}.
+; id order: 0 pfp, 1 me, 2 ce, 3 mec, 4 rlc, 5 sdma, 6 sdma1.
+; ----------------------------------------------------------------------------
+%define AMD_FW_MAGIC 0x46444d41
+
+api amd_fw_container
+    cmp dword [rdi], AMD_FW_MAGIC
+    jne .bad
+    cmp dword [rdi+4], 1
+    jne .bad
+    mov eax, [rdi+8]                  ; count
+    cmp esi, eax
+    jae .bad
+    mov eax, [rdi+0x0c]               ; total size
+    mov r8d, eax
+    ; entry = rdi + 0x10 + id*8
+    mov eax, esi
+    shl eax, 3
+    lea r9, [rdi + rax + 0x10]
+    mov eax, [r9]                     ; offset
+    mov edx, [r9+4]                   ; size
+    test edx, edx
+    jz .bad
+    cmp eax, r8d
+    jae .bad
+    mov ecx, eax
+    add ecx, edx
+    jc .bad
+    cmp ecx, r8d
+    ja .bad
+    add rdi, rax
+    mov rax, rdi
+    ret
+.bad:
+    xor eax, eax
+    xor edx, edx
+    ret

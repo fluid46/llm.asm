@@ -73,6 +73,8 @@ Also unfinished: target-general firmware/manifest staging (P1-1) so an AMD
 - `00-engine/baremetal/tests/amd_driver_smoke.asm`
 - `00-engine/baremetal/tests/amd_probe_binfmt.asm`
 - `00-engine/baremetal/tests/amd_fw_parse_test.asm`
+- `00-engine/baremetal/tests/amd_fw_container_test.asm`
+- `00-engine/baremetal/tools/amd_fw_pack.py` (AMD_FW.BIN packer)
 - `00-engine/baremetal/drivers/amd_gfx1013/amd_compat.inc` (NVIDIA-symbol stubs so the AMD image links)
 - `00-engine/kernels/gfx1013/{kernels_gfx1013.s,pack.py,verify.py,Makefile,README.md}`
 - `bc250/{README.md,PROJECT_STATUS.md,ARCHITECTURE.md,RESEARCH.md,TODO.md,HANDOVER.md}`
