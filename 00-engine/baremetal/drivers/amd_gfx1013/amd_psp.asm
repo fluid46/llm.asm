@@ -428,3 +428,96 @@ api amd_psp_load_ip_fw
     pop rbx
     pop rbp
     ret
+
+; ----------------------------------------------------------------------------
+; amd_psp_load_cur(rdi = ring, esi = ring size, rdx = cmd buf, rcx = fence)
+;   -> eax = 1 ok / 2 fence timeout / 3 status / 0 parse failure
+; Loads the image named by the amd_psp_req_* globals (set by the caller):
+;   req_ptr  = blob pointer in AMD_FW.BIN
+;   req_len  = blob length
+;   req_type = psp_gfx_fw_type (1 ME, 2 PFP, 3 CE, 4 MEC, 5 MEC_ME1, 8 RLC_G)
+;   req_mode = 0 whole ucode, 1 ucode minus jump table, 2 jump table only
+; The image is copied into the low firmware buffer and submitted as
+; GFX_CMD_ID_LOAD_IP_FW. The kernel loads the CP images first and RLC_G last
+; (see bc250/reference/pspc-live-state-2026-12-08.txt).
+; ----------------------------------------------------------------------------
+amd_psp_load_cur:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15, rcx
+    sub rsp, 64
+
+    mov rdi, [amd_psp_req_ptr]
+    lea rsi, [rsp]
+    mov rdx, [amd_psp_req_len]
+    call amd_fw_parse
+    test eax, eax
+    jz .bad
+
+    ; source = blob + ucode_offset (+ jt_offset*4 for the jump table)
+    mov rsi, [amd_psp_req_ptr]
+    add rsi, [rsp+AMD_FW_UCODE_OFFSET]
+    mov eax, [amd_psp_req_mode]
+    cmp eax, 2
+    jne .src0
+    mov ecx, [rsp+AMD_FW_JT_OFFSET]
+    shl rcx, 2
+    add rsi, rcx
+.src0:
+    ; dword count = bytes / 4 (recompute the byte size after the copy)
+    mov ecx, [rsp+AMD_FW_UCODE_SIZE]
+    mov eax, [amd_psp_req_mode]
+    cmp eax, 1
+    jne .sz0
+    mov edx, [rsp+AMD_FW_JT_SIZE]
+    shl edx, 2
+    sub ecx, edx
+.sz0:
+    cmp eax, 2
+    jne .sz1
+    mov ecx, [rsp+AMD_FW_JT_SIZE]
+    shl ecx, 2
+.sz1:
+    mov rdi, [amd_psp_fwcopy_ptr]
+    add ecx, 3
+    shr ecx, 2
+    rep movsd
+
+    ; r9d = exact byte size for the command
+    mov r9d, [rsp+AMD_FW_UCODE_SIZE]
+    mov eax, [amd_psp_req_mode]
+    cmp eax, 1
+    jne .b0
+    mov edx, [rsp+AMD_FW_JT_SIZE]
+    shl edx, 2
+    sub r9d, edx
+.b0:
+    cmp eax, 2
+    jne .b1
+    mov r9d, [rsp+AMD_FW_JT_SIZE]
+    shl r9d, 2
+.b1:
+    mov rdi, r12
+    mov esi, r13d
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, [amd_psp_fwcopy_ptr]
+    mov r10d, [amd_psp_req_type]
+    call amd_psp_load_ip_fw
+    jmp .out
+.bad:
+    xor eax, eax
+.out:
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret

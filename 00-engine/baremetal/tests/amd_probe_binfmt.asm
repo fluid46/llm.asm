@@ -75,6 +75,10 @@ amd_bringup_stage:  dd 0
 amd_early_done:     dd 0
 amd_fb_bar:         dq 0
 amd_psp_fence_seq:  dd 0
+amd_psp_req_ptr:    dq 0
+amd_psp_req_len:    dq 0
+amd_psp_req_type:   dd 0
+amd_psp_req_mode:   dd 0
 amd_regdump_buf:    times 332 db 0
 amd_marker_payload: dq 0
 amd_low_addr:       dq 0

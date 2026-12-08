@@ -37,9 +37,36 @@
 
 %include "drivers/amd_gfx1013/amd_regs.inc"
 
-; PSP trusted memory region. The driver reserves the same 4 MiB
+; PSP trusted memory region. The kernel reserves 4 MiB
 ; (`reserve 0x400000 from 0xf41f800000 for PSP TMR`).
 %define AMD_PSP_TMR_SIZE 0x400000
+
+; psp_gfx_fw_type values for GFX_CMD_ID_LOAD_IP_FW (psp_gfx_if.h)
+%define AMD_PSP_FW_ME      1
+%define AMD_PSP_FW_PFP     2
+%define AMD_PSP_FW_CE      3
+%define AMD_PSP_FW_MEC     4
+%define AMD_PSP_FW_MEC_ME1 5
+
+; Load one IP image into the PSP TMR (GFX_CMD_ID_LOAD_IP_FW). amd_psp_load_cur
+; selects the section from the image's firmware header.
+;   %1 = BC blob pointer field, %2 = BC blob length field
+;   %3 = psp_gfx_fw_type,        %4 = 0 whole ucode, 1 ucode minus JT, 2 JT
+%macro PSP_LOAD 4
+    mov rax, [r12+%1]
+    mov [amd_psp_req_ptr], rax
+    mov rax, [r12+%2]
+    mov [amd_psp_req_len], rax
+    mov dword [amd_psp_req_type], %3
+    mov dword [amd_psp_req_mode], %4
+    mov rdi, [amd_psp_ring_ptr]
+    mov esi, 0x1000
+    mov rdx, [amd_psp_cmd_ptr]
+    mov rcx, [amd_psp_fence_ptr]
+    call amd_psp_load_cur
+    test eax, eax
+    jz .fail_ipfw
+%endmacro
 
 ; bring-up context (qwords unless noted)
 %define BC_PFP_PTR       0
@@ -163,30 +190,26 @@ api amd_gpu_bringup
     mov edi, 0x8c0                   ; marker: ring physical address
     mov rsi, [amd_psp_ring_ptr]
     call amd_boot_marker_val
-    ; TMR + a low copy of the RLC microcode: the PSP reads both, so they must be
-    ; inside the same aperture as the ring, not wherever AllocatePool put the
-    ; firmware blob.
+    ; TMR + a low copy of the firmware images: the PSP reads the images from
+    ; system RAM (through its GART) and writes them into the TMR; the RLC then
+    ; fetches them from the TMR.
     ;
     ; What the kernel actually does on this board is the reference:
     ;   psp_v11_0_8 => psp->autoload_supported = false (upstream psp_early_init,
     ;   IP 11.0.8 + AMD_APU_IS_CYAN_SKILLFISH2) and the 11.0.8 funcs table has
     ;   no init_microcode, so the kernel loads no SOS and therefore has no TOC
     ;   (psp->toc.start_addr stays NULL => psp_load_toc is never called).
-    ;   Its flow is SETUP_TMR(default 4 MiB) -> LOAD_IP_FW(each image) ->
-    ;   gfx rlc_start (RLC_CNTL.RLC_ENABLE_F32 = 1); the RLC then runs the image
-    ;   the PSP placed in TMR. It never sends LOAD_TOC and never sends
+    ;   Its flow is SETUP_TMR(4 MiB) -> LOAD_IP_FW(each image) -> gfx rlc_start
+    ;   (RLC_CNTL.RLC_ENABLE_F32 = 1). It never sends LOAD_TOC and never sends
     ;   AUTOLOAD_RLC. Mirror that.
     ;
-    ; The TMR size offered to the PSP and the size allocated for it must be the
-    ; same, and it is 1 MiB aligned (PSP_TMR_ALIGNMENT). The old mismatch (16 KiB
-    ; allocated, 4 MiB declared) and the page-only alignment are the plausible
-    ; causes of the LOAD_IP_FW bus wedge.
-    mov edi, AMD_PSP_TMR_SIZE
-    mov esi, 0x100000                ; 1 MiB alignment (PSP_TMR_ALIGNMENT)
-    lea rdx, [amd_psp_tmr_ptr]
-    call amd_alloc_low_aligned
-    test eax, eax
-    jz .fail_lowmem
+    ; The TMR lives in VRAM: the kernel's is at 0xf41f800000 (Oracle), and the
+    ; PSP writes the images there and the RLC reads them back through the MC, so
+    ; a system-RAM TMR - what the earlier attempts used - is not equivalent.
+    ; The framebuffer aperture maps VRAM offset 0, so 128 MiB in is GPU VA
+    ; 0xf408000000; 1 MiB aligned (PSP_TMR_ALIGNMENT) and 4 MiB.
+    mov rax, 0xf408000000
+    mov [amd_psp_tmr_ptr], rax
     mov edi, 0x80000                 ; 512 KiB: fits one full IP image
     lea rsi, [amd_psp_fwcopy_ptr]
     call amd_alloc_low
@@ -217,39 +240,21 @@ api amd_gpu_bringup
     cmp ebx, 1
     jne .fail_tmr
 
-    ; --- b: copy the RLC_G image down and LOAD_IP_FW it (fw_type 8) ---
-    ; AMD_FW.BIN lives wherever AllocatePool put it (above the aperture), so the
-    ; microcode is copied down first. Layout comes from amd_fw_parse.
+    ; --- b: LOAD_IP_FW the CP images then RLC_G, in the kernel's order ---
+    ; The Oracle (live kernel) loads, in enum order: SDMA0/1, CP_CE, CP_PFP,
+    ; CP_ME, CP_MEC1, CP_MEC1_JT, CP_MEC2, CP_MEC2_JT, RLC_G. This board's
+    ; AMD_FW.BIN has no SDMA entry in the context and no mec2, so the CP chain
+    ; plus RLC_G is what we send (SDMA is not needed for the RLC).
     mov edi, 0x8b8                   ; marker: about to issue LOAD_IP_FW
     call amd_boot_marker
-    mov rdi, [r12+BC_RLC_PTR]
-    lea rsi, [rsp]
-    mov rdx, [r12+BC_RLC_LEN]
-    call amd_fw_parse
-    test eax, eax
-    jz .fail3
-    mov rdi, [amd_psp_fwcopy_ptr]
-    mov rsi, [r12+BC_RLC_PTR]
-    add rsi, [rsp+FW_UCODE_OFFSET]
-    mov ecx, [rsp+FW_UCODE_SIZE]
-    add ecx, 3
-    shr ecx, 2
-    rep movsd
-    mov rdi, [amd_psp_ring_ptr]
-    mov esi, 0x1000
-    mov rdx, [amd_psp_cmd_ptr]
-    mov rcx, [amd_psp_fence_ptr]
-    mov r8, [amd_psp_fwcopy_ptr]
-    mov r9d, [rsp+FW_UCODE_SIZE]
-    mov r10d, AMD_PSP_FW_TYPE_RLC_G
-    call amd_psp_load_ip_fw
-    mov ebx, eax
-    push rdi
-    mov edi, 0x8b5                   ; marker: LOAD_IP_FW(RLC_G) returned
+    PSP_LOAD BC_CE_PTR,  BC_CE_LEN,  AMD_PSP_FW_CE,      0
+    PSP_LOAD BC_PFP_PTR, BC_PFP_LEN, AMD_PSP_FW_PFP,     0
+    PSP_LOAD BC_ME_PTR,  BC_ME_LEN,  AMD_PSP_FW_ME,      0
+    PSP_LOAD BC_MEC_PTR, BC_MEC_LEN, AMD_PSP_FW_MEC,     1
+    PSP_LOAD BC_MEC_PTR, BC_MEC_LEN, AMD_PSP_FW_MEC_ME1, 2
+    PSP_LOAD BC_RLC_PTR, BC_RLC_LEN, AMD_PSP_FW_TYPE_RLC_G, 0
+    mov edi, 0x8b5                   ; marker: all LOAD_IP_FW returned
     call amd_boot_marker
-    pop rdi
-    cmp ebx, 1
-    jne .fail_ipfw
 
     ; --- c: stop the RLC, disable CG/PG, unmapped SPM VMID, then start it ---
     ; Mirror gfx_v10_0_rlc_resume's non-autoload branch: stop -> CG/PG off ->

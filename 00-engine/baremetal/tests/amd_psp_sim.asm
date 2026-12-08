@@ -679,5 +679,9 @@ amd_psp_ring_ptr:     resq 1
 amd_psp_cmd_ptr:      resq 1
 amd_psp_fence_ptr:    resq 1
 amd_psp_fw_type_tmp:  resd 1
+amd_psp_req_ptr:      resq 1
+amd_psp_req_len:      resq 1
+amd_psp_req_type:     resd 1
+amd_psp_req_mode:     resd 1
 amd_psp_tmr_ptr:      resq 1
 amd_psp_fwcopy_ptr:   resq 1
