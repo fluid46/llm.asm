@@ -11,6 +11,10 @@ stands. Update it at every meaningful milestone and commit it.
 **Acceptance gates:** see [`ACCEPTANCE.md`](ACCEPTANCE.md) (G1 UEFI/Ring0 boot, G2 full
 GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **Last updated:** 2026-12-08
+- **Test board:** became unreachable at the end of the session (`No route to host`).
+  No boot-entry, reboot, voltage or BIOS change was made by this work; only files
+  were copied into `/boot/efi/EFI/llm-asm-bc250/` (a spare directory, not a boot
+  target). Re-check the board before any hardware run.
 
 ## Phase map
 
@@ -138,6 +142,8 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 | NVIDIA regression | `make TARGET=nvidia-ga10x linux verify-static` | ✅ builds + static-verifies (unchanged) |
 | `make TARGET=amd-gfx1013` | `00-engine` | 🟡 kernel pack only |
 | AMD `BOOTX64_AMD.EFI` | `make -C 00-engine/baremetal amd-efi TARGET=amd-gfx1013` | ✅ builds (PE32+, 119,808 B) |
+| kernel image header | `make -C 00-engine/kernels/gfx1013 verify` | ✅ 'GFXK' header validated |
+| firmware container | `amd_fw_container_test` (real blobs) | ✅ all 7 match |
 
 ## Test status
 

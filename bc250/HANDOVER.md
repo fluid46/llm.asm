@@ -12,7 +12,7 @@ access to the conversation that produced this work**. Read this, then
 | Branch | `bc250-gfx1013` |
 | Started from upstream commit | `4329d9d` |
 | Community clones | `/home/dan/dev/bc250-community/` (bc250-hub, 40cu-unlock, bc250-rocm, bc250-rocm-working, bc250-llm-setup, bc250, amd-bc250-docs, moraine; plus `kernel_refs/` = upstream amdgpu headers) |
-| Test board | `ssh bc250@192.168.50.222` (user `bc250`, root via password; Linux, read-only so far) |
+| Test board | `ssh bc250@192.168.50.222` (user `bc250`, root via password). **Unreachable at hand-off** — see PROJECT_STATUS. |
 | Dev toolchain | `clang` 23.1.5 / `llvm-mc` / `ld.lld` / `llvm-objdump`; `nasm` 2.16.03 at `~/.local/bin` (built locally, `PATH` may need `export PATH=$HOME/.local/bin:$PATH`); python3 |
 
 ## 2. What this port is (and is not)
@@ -120,6 +120,13 @@ Highlights:
 - **`v_cmp_*` with an SGPR operand** — invalid on gfx10; copy scalar bounds to a
   VGPR first.
 - **`align` in a NASM `.bss`** — use `alignb`.
+
+## 9b. Hardware run (now unblocked structurally)
+
+See `bc250/BRINGUP_RUNBOOK.md`. Build `BOOTX64_AMD.EFI`, `AMD_FW.BIN`
+(`tools/amd_fw_pack.py`) and `KERNELS.BIN` (`kernels_gfx1013.img`), copy all three
+to the ESP, add a boot entry, and read the `GPU BRINGUP STAGE (0=ok)=` line. The
+stage table maps a failure to the exact primitive.
 
 ## 10. Do this first (suggested order)
 
