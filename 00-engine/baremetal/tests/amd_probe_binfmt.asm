@@ -67,7 +67,21 @@ amd_kern_payload:   dq 0
                     dq 0
 amd_bringup_ctx:    times 160 db 0
 amd_bringup_stage:  dd 0
+amd_early_done:     dd 0
+amd_pool_pa:        dq 0
+amd_marker_handle:  dq 0
+amd_marker_size:    dq 0
+amd_marker_rec:     times 16 db 0
+amd_dbg_snp:        dq 0
+amd_dbg_up:         dd 0
+amd_dbg_handles:    dq 0
+amd_dbg_handle_count: dq 0
+amd_dbg_proto:      dw 0
+amd_dbg_frame:      times 1600 db 0
 amd_gpuvm_desc:     times 48 db 0
+%macro boot_call 1
+    xor eax, eax
+%endmacro
 efi_call:  ret
 load_file: ret
 
@@ -79,6 +93,7 @@ load_file: ret
 %include "drivers/amd_gfx1013/amd_fw.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
+%include "drivers/amd_gfx1013/amd_dbg.inc"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"

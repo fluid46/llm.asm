@@ -73,6 +73,8 @@ entry:
 %ifndef GPU_TARGET_GFX1013
     call load_qwen35_payloads
 %else
+    mov edi, 0xE0
+    call amd_boot_marker
     call amd_stage_firmware
 %endif
 %else
@@ -151,8 +153,14 @@ entry:
     cmp rax,rcx
     ja fail
     call discover_acpi
+    mov dword [m0_stage],1
     call scan_pci
+    mov dword [m0_stage],2
     call read_bar_resources
+%ifdef GPU_TARGET_GFX1013
+    mov dword [m0_stage],13
+    call amd_early_init
+%endif
     call report_pci
     ; Allocate page tables before the final memory-map transaction.
     xor edi,edi
@@ -203,6 +211,7 @@ entry:
     jne .exit
     xor rsi,1
 .exit:
+    mov dword [m0_stage],4
     boot_call 232
     mov rcx,EFI_ERROR+2
     cmp rax,rcx
@@ -214,15 +223,22 @@ entry:
     checked
     cli
     lea rsp,[stack_top]
+    mov dword [m0_stage],5
     call install_descriptors
+    mov dword [m0_stage],6
     call setup_cpu
+    mov dword [m0_stage],7
     call build_tables
+    mov dword [m0_stage],8
     call install_pat
     say survived
     field k_retry,[retry_seen]
     call nl
+    mov dword [m0_stage],9
     call report_acpi
+    mov dword [m0_stage],10
     call report_gop
+    mov dword [m0_stage],11
     call init_allocator
     call clear_screen
     mov byte [draw_enabled],1
@@ -230,6 +246,7 @@ entry:
 %ifndef QWEN35_ENGINE
     call net_stack_init
 %endif
+    mov dword [m0_stage],12
     call gpu_probe
     cmp byte [net_up],0
     jne .enter_shell
@@ -240,6 +257,9 @@ fail:
     push rax
     say failure
     pop rax
+    call hex
+    say k_stage
+    mov eax,[m0_stage]
     call hex
     call nl
 halt:
@@ -375,6 +395,10 @@ load_file:
     mov rax,[rdi+16]
     call efi_call
     checked
+    cmp dword [r12],0
+    jne .verify
+    ret                              ; magic 0 = unchecked payload (AMD files)
+.verify:
     mov rsi,[r13]
     mov eax,[rsi]
     cmp eax,[r12]
@@ -503,6 +527,7 @@ check_model:
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
+%include "drivers/amd_gfx1013/amd_dbg.inc"
 %include "drivers/amd_gfx1013/amd_probe.inc"
 %include "drivers/amd_gfx1013/amd_compat.inc"
 %endif

@@ -33,6 +33,26 @@ efibootmgr            # note the new BootNNNN; remove with: efibootmgr -b NNNN -
 
 Alternatively run `\EFI\llm-asm-bc250\BOOTX64.EFI` from the UEFI shell.
 
+## 2b. "Did the image even run?" — ESP boot marker
+
+Before ExitBootServices the image writes `\LLMBOOT.DAT` on the ESP (16 bytes:
+`MBT1`, then a 32-bit stage, then 0x2026). The last stage reached is the evidence:
+
+| stage | meaning |
+|---|---|
+| `e0` | image reached firmware staging (i.e. it really executed) |
+| `e1` | entered `amd_early_init` (pre-exit GPU path) |
+| `e2` | found the BC-250 GPU |
+
+Read it from Linux after a boot attempt:
+
+```sh
+sudo xxd /boot/efi/LLMBOOT.DAT
+# 00000000: 4d42 5431 e200 0000 2620 0000 0000 0000   MBT1....& ......
+```
+
+No file = the image never executed (boot selection / entry problem).
+
 ## 3. What you should see
 
 The shared TUI/HUD on the 1280x800 GOP framebuffer (and COM1 if attached), plus

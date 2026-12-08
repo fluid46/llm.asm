@@ -17,6 +17,19 @@ k_amd_temp:        db `TEMP_C=`,0
 k_amd_grbm:        db ` GRBM_STATUS=`,0
 k_amd_cu_full:     db `*** 40 CU ACTIVE (enumeration + SPI dispatch) ***`,0
 k_amd_bringup:     db `GPU BRINGUP STAGE (0=ok)=`,0
+k_amd_early:       db `AMD0 early: enter`,13,10,0
+k_mk_open:   db `AMD0 marker open=`,0
+k_mk_write:  db `AMD0 marker write=`,0
+k_amd_snp_on:      db `AMD0 snp=1 (udp debug live)`,13,10,0
+k_amd_snp_off:     db `AMD0 snp=0 (no firmware NIC)`,13,10,0
+k_amd_dbg_found:   db `AMD0 gpu found`,13,10,0
+k_amd_dbg_nogpu:   db `AMD0 no gfx1013 present`,13,10,0
+k_amd_dbg_cu:      db `AMD0 CU probe done`,13,10,0
+k_amd_dbg_nopool:  db `AMD0 pool alloc failed`,13,10,0
+k_amd_dbg_nofw:    db `AMD0 no AMD_FW.BIN staged`,13,10,0
+k_amd_dbg_stage:   db `AMD0 bringup stage=X`,13,10,0
+amd_dbg_stage_str  equ (k_amd_dbg_stage + 21)
+amd_dbg_ascii:     db 0
 k_amd_cu_mismatch: db `WARN: 40 CU dispatchable but driver enumerates fewer; set amdgpu.bc250_cc_write_mode=3`,0
 
 ; --- pseudo manifest entry consumed by loader load_file (size 0 = any) ---
@@ -33,3 +46,15 @@ amd_kern_entry:
     dq 0
     dw __utf16__(`KERNELS.BIN`),0
     align 8, db 0
+
+; --- SNP debug channel (amd_dbg.inc) ---
+align 8, db 0
+amd_dbg_snp_guid:
+    dd 0xA19832B9
+    dw 0xAC25
+    dw 0x11D3
+    db 0x9A,0x2D,0x00,0x90,0x27,0x3F,0xC1,0x4D
+
+align 8, db 0
+amd_marker_name:
+    dw __utf16__(`\LLMBOOT.DAT`),0

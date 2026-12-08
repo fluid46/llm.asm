@@ -23,6 +23,7 @@ font:
 %include "font8x8.inc"
 welcome: db `M0 EFI x64 / boot-device filesystem\r\n`,0
 failure: db `M0 ERROR `,0
+k_stage: db ` STAGE=`,0
 survived: db `ExitBootServices OK / private stack GDT IDT CR3 active`,0
 k_retry: db ` stale-key retries=`,0
 k_bdf: db `PCI seg:BDF=`,0

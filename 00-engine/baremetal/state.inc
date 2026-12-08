@@ -71,6 +71,7 @@ fw_tables: resb 43*4096
 fw_frames: resq 20563
 gpu_ecam: resq 1
 gpu_pci_record: resq 1
+m0_stage: resd 1
 gpu_bar0: resq 1
 gpu_bar1: resq 1
 gpu_bar3: resq 1
@@ -88,6 +89,17 @@ amd_kern_payload:   resq 2
 amd_fw_payload:     resq 2
 amd_bringup_ctx:    resb 160
 amd_bringup_stage:  resd 1
+amd_early_done:     resd 1
+amd_pool_pa:        resq 1
+amd_marker_handle:  resq 1
+amd_marker_size:    resq 1
+amd_marker_rec:     resb 16
+amd_dbg_snp:        resq 1
+amd_dbg_up:         resd 1
+amd_dbg_handles:    resq 1
+amd_dbg_handle_count: resq 1
+amd_dbg_proto:      resw 1
+amd_dbg_frame:      resb 1600
 amd_enable_cus:     resd 1
 amd_gpuvm_desc:     resq 6
 amd_usable_fb_size: resq 1
