@@ -48,6 +48,7 @@ _start:
     call test_bringup
     call test_map_range
     call test_dispatch
+    call test_kern_lookup
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -732,6 +733,57 @@ test_dispatch:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 2j. kernel pack self-describing header lookup
+; ---------------------------------------------------------------------------
+test_kern_lookup:
+    lea rbx, [kern_img]
+    mov dword [rbx+0x00], 0x4b584647
+    mov dword [rbx+0x04], 1
+    mov dword [rbx+0x08], 2
+    mov dword [rbx+0x0c], 0x2000
+    mov dword [rbx+0x10], 0
+    mov dword [rbx+0x14], 0x13c0
+    mov dword [rbx+0x18], 0x2500
+    mov dword [rbx+0x1c], 0x94
+    mov dword [rbx+0x20], 0
+    mov dword [rbx+0x24], 0x1400
+    mov dword [rbx+0x28], 0x2600
+    mov dword [rbx+0x2c], 0xbc
+    mov rdi, rbx
+    xor esi, esi
+    lea rdx, [walk_out]
+    call amd_kern_lookup
+    test eax, eax
+    jz .fail
+    cmp dword [walk_out+0], 0x13c0
+    jne .fail
+    cmp dword [walk_out+4], 0x2500
+    jne .fail
+    cmp dword [walk_out+8], 0x94
+    jne .fail
+    mov rdi, rbx
+    mov esi, 1
+    lea rdx, [walk_out]
+    call amd_kern_lookup
+    test eax, eax
+    jz .fail
+    cmp dword [walk_out+0], 0x1400
+    jne .fail
+    mov rdi, rbx
+    mov esi, 2
+    lea rdx, [walk_out]
+    call amd_kern_lookup
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_kern]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -915,6 +967,7 @@ msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_disp:     db "FAIL: amd_kernel_dispatch", 10, 0
+msg_kern:     db "FAIL: amd_kern_lookup", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -956,3 +1009,4 @@ fw_rlc:             resb 0x200
 desc2:              resq 6
 gpu_arena2:         resb 16*4096
 aql_ring:           resb 4096
+kern_img:           resb 0x2000

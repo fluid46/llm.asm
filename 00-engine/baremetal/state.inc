@@ -82,6 +82,9 @@ amd_bar0:           resq 1
 amd_cu_info:        resb 32
 amd_fw_ptr:         resq 1
 amd_fw_len:         resq 1
+amd_kern_ptr:       resq 1
+amd_kern_len:       resq 1
+amd_kern_payload:   resq 2
 amd_fw_payload:     resq 2
 amd_bringup_ctx:    resb 160
 amd_bringup_stage:  resd 1

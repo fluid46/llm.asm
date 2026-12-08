@@ -286,3 +286,31 @@ api amd_kernel_dispatch
     pop r12
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; amd_kern_lookup(rdi = kernel image (packed .img), esi = index,
+;                 rdx = out[3] = {desc_off, code_off, code_size}) -> eax = 1/0
+; Parses the self-describing 'GFXK' header emitted by kernels/gfx1013/pack.py.
+; ----------------------------------------------------------------------------
+api amd_kern_lookup
+    cmp dword [rdi], 0x4b584647       ; 'GFXK'
+    jne .bad
+    cmp dword [rdi+4], 1
+    jne .bad
+    mov eax, [rdi+8]                  ; count
+    cmp esi, eax
+    jae .bad
+    mov eax, esi
+    shl eax, 4
+    lea r8, [rdi + rax + 0x10]
+    mov eax, [r8+4]
+    mov [rdx], eax                    ; desc_off
+    mov eax, [r8+8]
+    mov [rdx+4], eax                  ; code_off
+    mov eax, [r8+12]
+    mov [rdx+8], eax                  ; code_size
+    mov eax, 1
+    ret
+.bad:
+    xor eax, eax
+    ret

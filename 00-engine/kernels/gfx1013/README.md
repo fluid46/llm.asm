@@ -18,7 +18,7 @@ Outputs (in `build/`):
 
 | file | purpose |
 |---|---|
-| `kernels_gfx1013.img` | flat load image: `.rodata` (descriptors) + `.text`, at their ELF vaddrs |
+| `kernels_gfx1013.img` | self-describing 'GFXK' header (magic/version/count/total + per-kernel name/desc/code/size) followed by the flat load image at a 4 KiB boundary |
 | `kernels_gfx1013.inc` | NASM constants: per-kernel descriptor/code offsets + sizes |
 | `kernels_gfx1013.json` | machine-readable manifest (tooling/tests) |
 

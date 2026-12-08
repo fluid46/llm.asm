@@ -35,11 +35,17 @@ amd_field_reg:
 ; Loads AMD_FW.BIN from the ESP into a pool buffer using the loader's load_file
 ; (with the "any size" entry). Tolerant: absence does not abort the boot.
 ; ----------------------------------------------------------------------------
-api amd_stage_firmware
-    ; probe existence first so a missing file cannot abort the boot
+; amd_stage_one(rdi = pseudo manifest entry, rsi = payload slot) -> eax = 1/0
+; Tolerant: a missing file returns 0 instead of aborting the boot.
+api amd_stage_one
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+    ; probe existence
     mov rdi,[volume]
     lea rsi,[file_handle]
-    lea rdx,[amd_fw_entry+16]
+    lea rdx,[r12+16]
     mov ecx,1
     xor r8d,r8d
     mov rax,[rdi+8]
@@ -50,23 +56,40 @@ api amd_stage_firmware
     mov rax,[rdi+16]
     call efi_call
     ; load it
-    lea r12,[amd_fw_entry]
-    lea r13,[amd_fw_payload]
     call load_file
-    ; close the volume (as the NVIDIA payload path does)
-    mov rdi,[volume]
-    mov rax,[rdi+16]
-    call efi_call
+    mov eax,1
+    jmp .out
+.absent:
+    mov qword [r13],0
+    mov qword [r13+8],0
+    xor eax,eax
+.out:
+    pop r13
+    pop r12
+    ret
+
+api amd_stage_firmware
+    lea rdi,[amd_fw_entry]
+    lea rsi,[amd_fw_payload]
+    call amd_stage_one
+    mov rcx, rax                      ; fw staged?
     mov rax,[amd_fw_payload]
     mov [amd_fw_ptr],rax
     mov rax,[amd_fw_payload+8]
     mov [amd_fw_len],rax
-    mov eax,1
-    ret
-.absent:
-    mov qword [amd_fw_ptr],0
-    mov qword [amd_fw_len],0
-    xor eax,eax
+    ; stage the kernel pack too
+    lea rdi,[amd_kern_entry]
+    lea rsi,[amd_kern_payload]
+    call amd_stage_one
+    mov rax,[amd_kern_payload]
+    mov [amd_kern_ptr],rax
+    mov rax,[amd_kern_payload+8]
+    mov [amd_kern_len],rax
+    ; close the volume (as the NVIDIA payload path does)
+    mov rdi,[volume]
+    mov rax,[rdi+16]
+    call efi_call
+    mov eax, ecx
     ret
 
 ; ----------------------------------------------------------------------------

@@ -34,9 +34,21 @@ def main():
         if k["entry_off"] != k["code_off"] - k["desc_off"]:
             print(f"FAIL {k['name']}: entry offset mismatch"); fails += 1
 
-    # image <-> object .text byte identity (the loader must see exactly the ISA)
+    # self-describing header sanity ('GFXK')
     if a.img:
         img = open(a.img, "rb").read()
+        import struct as _s
+        magic, ver, cnt, tot = _s.unpack_from("<IIII", img, 0)
+        if magic != 0x4b584647:
+            print("FAIL: bad image magic"); fails += 1
+        if ver != 1 or cnt != len(man["kernels"]) or tot != len(img):
+            print("FAIL: header count/size mismatch"); fails += 1
+        for i in range(cnt):
+            no, do, co, cs = _s.unpack_from("<IIII", img, 0x10 + 16 * i)
+            if co + cs > len(img) or co % 4:
+                print(f"FAIL: entry {i} code out of bounds"); fails += 1
+            if no >= len(img):
+                print(f"FAIL: entry {i} name out of bounds"); fails += 1
         for k in man["kernels"]:
             seg = img[k["code_off"]:k["code_off"] + k["code_size"]]
             if len(seg) != k["code_size"]:

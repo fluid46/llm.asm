@@ -61,6 +61,10 @@ amd_fw_payload:     dq 0
                     dq 0
 amd_fw_ptr:         dq 0
 amd_fw_len:         dq 0
+amd_kern_ptr:       dq 0
+amd_kern_len:       dq 0
+amd_kern_payload:   dq 0
+                    dq 0
 amd_bringup_ctx:    times 160 db 0
 amd_bringup_stage:  dd 0
 amd_gpuvm_desc:     times 48 db 0

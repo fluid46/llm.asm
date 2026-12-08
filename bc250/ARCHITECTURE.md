@@ -95,9 +95,11 @@ bug found and fixed; it is why "GC offset 0x226f" and "CP at 0xf814" coexist.)
   `llvm-mc -triple amdgcn-amd-amdhsa -mcpu=gfx1013`, linked by `ld.lld` into an
   amdhsa code object. This is the AMDGPU analogue of `sm86/` + `sass_sm86.inc`
   (the vendor ISA toolchain, not a compiler).
-- `pack.py` — converts the code object into a **flat load image** (`.rodata`
-  descriptors + `.text` at their ELF vaddrs, so each descriptor's signed
-  `entry_byte_offset` stays valid) plus a NASM `.inc` and a JSON manifest.
+- `pack.py` — converts the code object into a **self-describing flat load image**:
+  a `GFXK` header (magic/version/count/total + per-kernel name/desc/code/size)
+  followed at a 4 KiB boundary by `.rodata` descriptors + `.text` at their ELF
+  vaddrs (so each descriptor's signed `entry_byte_offset` stays valid). The
+  bare-metal driver finds kernels at runtime with `amd_kern_lookup`.
 - `verify.py` — structural verification via `llvm-objdump`.
 - `Makefile` — `make` / `make verify` / `make clean`.
 

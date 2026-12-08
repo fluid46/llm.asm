@@ -27,3 +27,9 @@ amd_fw_entry:
     dq 0
     dw __utf16__(`AMD_FW.BIN`),0
     align 8, db 0
+amd_kern_entry:
+    dd 0
+    dd 0
+    dq 0
+    dw __utf16__(`KERNELS.BIN`),0
+    align 8, db 0
