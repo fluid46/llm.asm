@@ -5,8 +5,8 @@
 
 k_amd_no_gpu:      db `NO AMD CYAN SKILLFISH (1002:13FE) GPU FOUND`,0
 k_amd_pci_cmd:     db `AMD PCI CMD=`,0
-k_amd_bar0:        db `AMD BC-250 BAR0=`,0
-k_amd_bar1:        db ` BAR1=`,0
+k_amd_bar0:        db `AMD BC-250 MMIO BAR5=`,0
+k_amd_bar1:        db ` FB BAR0=`,0
 k_amd_bar3:        db ` BAR3=`,0
 k_amd_cc:          db `CC_GC_SHADER_ARRAY_CONFIG=`,0
 k_amd_spi:         db ` SPI_WGP_MASK=`,0
@@ -59,9 +59,41 @@ align 8, db 0
 amd_marker_name:
     dw __utf16__(`\LLMBOOT.DAT`),0
 
-align 8, db 0
-amd_oneshot_name:
-    dw __utf16__(`\AMDONESHOT`),0
+; Registers sampled by amd_reg_dump (absolute dwords, register BAR).
+; Dumped as (offset, value) pairs so a hang leaves the pre-hang state on disk.
+; \LLMDIAG / \LLMPSP: per-cycle mode switches read from the ESP.
+amd_diag_name:      dw __utf16__(`LLMDIAG`),0
+amd_psp_flag_name:  dw __utf16__(`LLMPSP`),0
+
+; Limine remembers the last booted entry in this variable (GUID and byte-string
+; encoding copied from limine common/menu.c:34 and its set_variable call). The
+; image rewrites it to the Linux entry before touching the GPU, so a wedged
+; cycle cannot make the bare-metal entry the remembered default.
+amd_lastboot_name:  dw __utf16__(`LimineLastBootedEntry`),0
+amd_limine_guid:
+    dd 0x03884334
+    dw 0x1756
+    dw 0x4978
+    db 0x9c, 0x8c, 0x86, 0xfb, 0x89, 0x98, 0xb4, 0xea
+amd_lastboot_value: db `CachyOS/linux-cachyos-bc250`,0
+amd_lastboot_len:   equ $ - amd_lastboot_value
+
+amd_regdump_tab:
+    dd 0x02004, 0x02002, 0x0226f, 0x02270, 0x024d7, 0x0263e      ; GRBM_STATUS, GRBM_STATUS2, CC/GC shader array, SPI WGP, GB_ADDR_CONFIG
+    dd 0x021a0, 0x021b6, 0x0208d, 0x030ae, 0x0304b, 0x0320b      ; CP_STAT, CP_ME_CNTL, CP_MEC_CNTL, CP_MAX_CONTEXT, CP_DEVICE_ID, CP_HQD_ACTIVE
+    dd 0x02880, 0x028eb, 0x028a3, 0x028b5                         ; GCVM_CONTEXT0_CNTL/PT_LO32, INVALIDATE_ENG0_REQ/ACK
+    dd 0x0c200                                                    ; GRBM_GFX_INDEX
+    dd 0x0ec00, 0x0ec43, 0x0ec49, 0x0ec53, 0x0ec71               ; RLC_CNTL, RLC_PG_CNTL, CGCG_CGLS, PG_ALWAYS_ON_WGP, SPM_MC_CNTL
+    dd 0x0ee6e, 0x0ee8d                                          ; RLC_GPM_STAT, RLCS_BOOTLOAD_STATUS
+    dd 0x0eca2, 0x0eca3, 0x0eca4                                 ; RLC_CSIB_ADDR_LO/HI, LENGTH
+    dd 0x0fb61, 0x0fb62                                          ; RLC_GPM_UCODE_ADDR/DATA
+    dd 0x16600                                                    ; THM_TCON_CUR_TMP
+    dd 0x16080, 0x16083, 0x16085, 0x16086, 0x16087                ; MP0 C2PMSG_64/67/69/70/71 (PSP mailbox)
+    dd 0x16063, 0x16064, 0x16091                                   ; MP0 C2PMSG_35 (bootloader ready) / 36 (fw addr) / 81 (sOS sign of life)
+amd_regdump_tab_end:
+amd_regdump_n:      dd (amd_regdump_tab_end - amd_regdump_tab) / 4
+amd_regdump_name:   dw __utf16__(`\LLMR0.DAT`),0
+
 align 8, db 0
 amd_chain_name:
     dw __utf16__(`\LLMCHAIN`),0

@@ -91,8 +91,23 @@ amd_fw_payload:     resq 2
 amd_bringup_ctx:    resb 160
 amd_bringup_stage:  resd 1
 amd_early_done:     resd 1
+amd_fb_bar:         resq 1
+amd_psp_fence_seq:  resd 1
+amd_regdump_buf:    resb 12 + 40*8
+amd_marker_payload: resq 1
+amd_low_addr:       resq 1
+amd_psp_low_base:   resq 1
+amd_psp_ring_ptr:   resq 1
+amd_psp_cmd_ptr:    resq 1
+amd_psp_fence_ptr:  resq 1
+amd_psp_fw_type_tmp: resd 1
+amd_psp_tmr_ptr:    resq 1
+amd_psp_fwcopy_ptr: resq 1
+reserve_align 4096
+amd_psp_ring_buf:   resb 0x1000      ; PSP GPCOM ring (page aligned)
+amd_psp_cmd_buf:    resb 0x400       ; struct psp_gfx_cmd_resp (page aligned)
+amd_psp_fence_buf:  resd 1
 amd_pool_pa:        resq 1
-amd_oneshot_pending: resd 1
 amd_chain_ptr:      resq 1
 amd_img_handle:     resq 1
 amd_exit_size:      resq 1

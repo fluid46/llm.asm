@@ -236,6 +236,153 @@ api amd_watchdog_arm
     ret
 
 ; ----------------------------------------------------------------------------
+; amd_remember_linux_entry() - point Limine's "last booted entry" at Linux.
+; Called at entry, before any GPU access, so that a wedged bring-up followed by a
+; power cycle still boots Linux. A bad value degrades harmlessly: Limine finds no
+; entry for it and uses default_entry instead.
+; ----------------------------------------------------------------------------
+api amd_remember_linux_entry
+    mov rax, [system_table]
+    test rax, rax
+    jz .ret
+    mov rax, [rax+0x58]                 ; RuntimeServices
+    test rax, rax
+    jz .ret
+    mov rax, [rax+0x58]                 ; SetVariable
+    test rax, rax
+    jz .ret
+    lea rdi, [amd_lastboot_name]
+    lea rsi, [amd_limine_guid]
+    mov edx, 7                          ; NV | BOOTSERVICE | RUNTIME
+    mov ecx, amd_lastboot_len
+    lea r8, [amd_lastboot_value]
+    call efi_call
+.ret:
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_reg_dump(edi = tag) - sample the registers into \LLMR<tag>.DAT
+;   'MRG1' | tag | count | count * (dword offset, dword value)
+; The ESP write path never touches the GPU, so a dump taken just before a wedged
+; MMIO write survives the wedge. This is the only reliable way to see register
+; state on this board: /dev/mem is denied and sysfs resource reads return EIO.
+; ----------------------------------------------------------------------------
+api amd_reg_dump
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12d, edi
+    lea rbx, [amd_regdump_buf]
+    mov dword [rbx], 0x3147524d         ; 'MRG1'
+    mov [rbx+4], r12d
+    lea r13, [amd_regdump_tab]
+    mov r14d, [amd_regdump_n]
+    mov [rbx+8], r14d
+    xor r15d, r15d
+.fill:
+    cmp r15d, r14d
+    jae .write
+    mov eax, [r13+r15*4]
+    mov [rbx+12+r15*8], eax
+    mov edi, eax
+    call amd_rreg32
+    mov [rbx+16+r15*8], eax
+    inc r15d
+    jmp .fill
+.write:
+    ; amd_regdump_name is "LLMR0.DAT" (__utf16__ eats the leading backslash):
+    ; the tag digit is UTF-16 index 4 = byte 8, not byte 10.
+    lea rax, [amd_regdump_name]
+    mov ecx, r12d
+    and ecx, 0xf
+    add ecx, '0'
+    mov [rax+8], cx
+
+    mov rax, 0x8000000000000003         ; EFI_FILE_MODE_CREATE|READ|WRITE
+    mov rdi, [volume]
+    lea rsi, [amd_marker_handle]
+    lea rdx, [amd_regdump_name]
+    mov rcx, rax
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .out
+    mov rdi, [amd_marker_handle]
+    xor esi, esi
+    mov rax, [rdi+0x38]                 ; SetPosition(0)
+    call efi_call
+    mov eax, r14d
+    shl rax, 3
+    add rax, 12
+    mov [amd_marker_size], rax
+    mov rdi, [amd_marker_handle]
+    lea rsi, [amd_marker_size]
+    lea rdx, [amd_regdump_buf]
+    mov rax, [rdi+0x28]                 ; Write
+    call efi_call
+    mov rdi, [amd_marker_handle]
+    mov rax, [rdi+0x10]                 ; Close
+    call efi_call
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_boot_marker_val(edi = stage, rsi = value) - marker with a 64-bit payload
+;   bytes 8..15 hold the value instead of the firmware header words.
+; ----------------------------------------------------------------------------
+api amd_boot_marker_val
+    push rax
+    lea rax, [amd_marker_payload]
+    mov [rax], rsi
+    pop rax
+    jmp amd_boot_marker_payload_full
+
+; marker write with the recorded payload rather than the fw-header snapshot
+api amd_boot_marker_payload_full
+    push rbx
+    push r12
+    mov r12d, edi
+    mov rax, 0x8000000000000003
+    mov rdi, [volume]
+    lea rsi, [amd_marker_handle]
+    lea rdx, [amd_marker_name]
+    mov rcx, rax
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .out
+    mov rdi, [amd_marker_handle]
+    xor esi, esi
+    mov rax, [rdi+0x38]
+    call efi_call
+    mov dword [amd_marker_rec+0], 0x3154424d
+    mov [amd_marker_rec+4], r12d
+    mov rax, [amd_marker_payload]
+    mov [amd_marker_rec+8], rax
+    mov qword [amd_marker_size], 16
+    mov rdi, [amd_marker_handle]
+    lea rsi, [amd_marker_size]
+    lea rdx, [amd_marker_rec]
+    mov rax, [rdi+0x28]
+    call efi_call
+    mov rdi, [amd_marker_handle]
+    mov rax, [rdi+0x10]
+    call efi_call
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
 ; amd_file_exists(rdi = UTF-16 name) -> eax = 1 exists / 0 not
 ; ----------------------------------------------------------------------------
 api amd_file_exists
@@ -260,47 +407,6 @@ api amd_file_exists
     xor eax, eax
     pop r12
     ret
-
-; ----------------------------------------------------------------------------
-; amd_oneshot_exit() - if \AMDONESHOT exists: mark that we should reset on the
-; way out. The firmware BootOrder is never touched: the one-shot selection lives
-; in Limine (BLI LoaderEntryOneShot), which erases it when it consumes it.
-; ----------------------------------------------------------------------------
-api amd_oneshot_armed
-    lea rdi, [amd_oneshot_name]
-    jmp amd_file_exists
-
-; Restore BootOrder to Linux-first immediately (so a hang/power-cycle still
-; lands on Linux), and mark that we should reset on the way out.
-; Restore BootOrder to Linux-first. No volume needed, so it can run at image
-; entry - before anything that can fail and wedge the machine.
-api amd_oneshot_disarm
-    call amd_oneshot_armed
-    test eax, eax
-    jz .ret
-    mov dword [amd_oneshot_pending], 1
-.ret:
-    ret
-
-api amd_oneshot_reset
-    cmp dword [amd_oneshot_pending], 0
-    je .ret
-    ; Reset back to the firmware boot manager. BootOrder is left alone (Linux
-    ; first), so the next boot lands on Limine -> Linux by itself.
-    mov rax, [system_table]
-    mov rax, [rax+0x58]
-    test rax, rax
-    jz .ret
-    xor edi, edi
-    xor esi, esi
-    xor edx, edx
-    xor ecx, ecx
-    mov rax, [rax+0x68]
-    call efi_call
-.ret:
-    ret
-
-
 
 ; Try each candidate path in turn; returns after the first successful start.
 api amd_chainload
@@ -456,28 +562,12 @@ api amd_early_init
     ; 0. marker + debug channel
     mov edi, 0xE1
     call amd_boot_marker
-    call amd_oneshot_disarm
-    ; chainload debug mode: only if \LLMCHAIN exists on the ESP
-    lea rdi, [amd_chain_name]
-    call amd_file_exists
-    test eax, eax
-    jnz .chainmode
-    jmp .normalmode
-.chainmode:
-    lea rdi, [amd_oneshot_name]
-    call amd_file_exists
-    test eax, eax
-    jz .chain_now
-    lea rdi, [amd_oneshot_name]
-    call amd_file_delete
-    call amd_dbg_init
-    jmp .do_bringup
-.chain_now:
-    lea rdi, [amd_limine_name]
-    call amd_chainload
-    xor eax, eax
-    jmp .out
-.normalmode:
+    call amd_remember_linux_entry       ; fallback first, before anything risky
+    ; Cycle mode (\LLMCHAIN) only changes what happens on the way out: .out
+    ; chainloads Limine so the machine returns to Linux. It must NOT skip the
+    ; normal path - jumping straight to the bring-up left amd_bar0 at 0, so every
+    ; register write went to low physical memory (and the ucode stream wrote over
+    ; the loader itself, which looked exactly like an RLC hang).
     call amd_dbg_init
     test eax, eax
     jz .snpoff
@@ -524,12 +614,19 @@ api amd_early_init
     mov edx, [rax+GPU_PCI_TDP_OFF]
     add rdx, rsi
     mov [gpu_tdp_ptr], rdx
-    mov rax, [r12+8]
+    ; The GC/RLC/CP register window is BAR5, not BAR0: amdgpu_device.c maps
+    ; rmmio from pci_resource_start(pdev, 5) for every asic >= CHIP_BONAIRE.
+    ; BAR0 on this board is the 256 MiB framebuffer aperture (the firmware's
+    ; BOOTFB lives at its start) - register traffic there goes to VRAM and is
+    ; silently dropped.
+    mov rax, [r12+8+AMD_MMIO_BAR*8]
     mov [gpu_bar0], rax
     mov rax, [r12+16]
     mov [gpu_bar1], rax
     mov rax, [r12+32]
     mov [gpu_bar3], rax
+    mov rax, [r12+8]
+    mov [amd_fb_bar], rax
     lea rdi, [k_amd_dbg_found]
     call amd_dbg_puts
     say k_amd_dbg_found
@@ -547,6 +644,8 @@ api amd_early_init
     mov r14, [gpu_bar0]
     mov rdi, r14
     call amd_mmio_init
+    mov edi, 1
+    call amd_reg_dump                   ; cold state: nothing written yet
     mov edi, 0xE3
     call amd_boot_marker
 
@@ -638,6 +737,20 @@ api amd_early_init
     lea rdi, [amd_gpuvm_desc]
     mov [amd_bringup_ctx+BC_GUVM_DESC], rdi
     mov dword [amd_bringup_ctx+BC_FLAGS], 1
+    ; \LLMDIAG on the ESP = diagnostic-only cycle (stop after the dumps)
+    lea rdi, [amd_diag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nodiag
+    or dword [amd_bringup_ctx+BC_FLAGS], 2
+.nodiag:
+    ; \LLMPSP = load the RLC through the PSP instead of the dead direct path
+    lea rdi, [amd_psp_flag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nopsp
+    or dword [amd_bringup_ctx+BC_FLAGS], 4
+.nopsp:
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS], 8
     mov edi, 0xE8
     call amd_boot_marker
@@ -650,15 +763,16 @@ api amd_early_init
 .nowd:
     lea rdi, [amd_bringup_ctx]
     call amd_gpu_bringup
+    mov [amd_bringup_stage], eax ; stage lives in memory: every call below
+                                 ; (watchdog, marker) clobbers eax
     xor edi, edi
     call amd_watchdog_arm       ; disarm as soon as the risky part returns
     mov edi, 0xE9
     call amd_boot_marker
-    mov [amd_bringup_stage], eax
     mov dword [amd_early_done], 1
     ; final stage code into the ESP marker as 0xF00n (0xF000 = success), so a
     ; remote cycle reports the real failure stage and not just "reached 0xE9"
-    mov edi, eax
+    mov edi, [amd_bringup_stage]
     or edi, 0xF000
     call amd_boot_marker
     ; log the resulting stage code
@@ -691,7 +805,6 @@ api amd_early_init
     lea rdi, [amd_limine_name]
     call amd_chainload
 .nochain:
-    call amd_oneshot_reset
     pop r15
     pop r14
     pop r13
@@ -738,12 +851,14 @@ gpu_probe:
     mov edx,[rax+GPU_PCI_TDP_OFF]
     add rdx,rsi
     mov [gpu_tdp_ptr],rdx
-    mov rax,[r12+8]                     ; BAR0
+    mov rax,[r12+8+AMD_MMIO_BAR*8]      ; BAR5 = register window (see above)
     mov [gpu_bar0],rax
     mov rax,[r12+16]                    ; BAR1
     mov [gpu_bar1],rax
     mov rax,[r12+32]                    ; BAR3
     mov [gpu_bar3],rax
+    mov rax,[r12+8]                     ; BAR0 = framebuffer aperture
+    mov [amd_fb_bar],rax
 
     ; Enable PCI Memory Space (bit 1) + Bus Master (bit 2) via ECAM
     mov r15,[gpu_ecam]
@@ -760,7 +875,7 @@ gpu_probe:
 .bar0_regs:
     mov r14,[gpu_bar0]
     amd_show64 k_amd_bar0,r14
-    amd_show64 k_amd_bar1,[gpu_bar1]
+    amd_show64 k_amd_bar1,[amd_fb_bar]
     amd_show64 k_amd_bar3,[gpu_bar3]
     call nl
 

@@ -144,6 +144,30 @@ is a kernel, and its `bc250-*` patches (40 CU, VM flush, TLB, KFD) all assume th
 VBIOS/PSP already initialized the RLC. Nothing there applies to hand-rolling the
 RLC/GPM ucode load.
 
+## 5c. Boot-cycle safety rules (learned the hard way)
+
+These exist because a config edit that looked harmless left the board sitting at
+the Limine menu, which over ssh is indistinguishable from a dead machine.
+
+1. **Never let autoboot depend on `default_entry` alone.** Limine treats an index
+   that does not name a bootable entry as "set but unusable": it prints
+   "Default entry is not valid, booting to menu" and waits for a key. Pin the
+   fallback with the Boot Loader Interface `LoaderEntryDefault` variable, using
+   the id Limine itself reports in `LoaderEntrySelected`
+   (`CachyOS.linux-cachyos-bc250` on this install). `bc250-cycle.sh setup` does
+   this now, and does it *before* touching anything else.
+2. **`remember_last_entry` must be `no`** while one-shot cycles are in use, or a
+   wedged image becomes the remembered entry and every power cycle re-selects it.
+3. **Order**: pin the fallback first, weaken the safety net second, never the
+   other way round.
+4. **Verify a plain reboot before arming a cycle.** Any change that affects
+   autoboot must be proven by an unarmed reboot that comes back on its own.
+   A boot that was armed with a one-shot proves nothing about the default path.
+5. **The platform watchdog is a no-op here.** The image arms
+   `SetWatchdogTimer` (60 s at entry, 90 s around bring-up); a wedged MMIO write
+   stayed wedged for minutes. Assume a hang needs a physical power cycle, and
+   assume the next boot lands on Linux because the one-shot was consumed.
+
 ## 6. Safety
 
 - Do not change voltage/clocks as part of this runbook.

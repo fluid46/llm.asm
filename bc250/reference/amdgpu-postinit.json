@@ -1,0 +1,218 @@
+{
+  "device": "0000:01:00.0",
+  "config": {
+    "vendor_device": "1002:13fe",
+    "command": 1031,
+    "memory_decode": true,
+    "bus_master": true,
+    "bar0": 3221225472
+  },
+  "registers": [
+    {
+      "name": "GRBM_STATUS",
+      "dword": 8196,
+      "value": 12328,
+      "fields": {
+        "CP_BUSY": 0,
+        "GUI_ACTIVE": 0
+      }
+    },
+    {
+      "name": "GRBM_STATUS2",
+      "dword": 8194,
+      "value": 8,
+      "fields": {}
+    },
+    {
+      "name": "CC_GC_SHADER_ARRAY_CONFIG",
+      "dword": 8815,
+      "value": 4292870144,
+      "fields": {
+        "inactive_wgp": 65504
+      }
+    },
+    {
+      "name": "GC_USER_SHADER_ARRAY_CONFIG",
+      "dword": 8816,
+      "value": 0,
+      "fields": {
+        "inactive_wgp": 0
+      }
+    },
+    {
+      "name": "SPI_PG_ENABLE_STATIC_WGP_MASK",
+      "dword": 9431,
+      "value": 31,
+      "fields": {
+        "wgp": 31
+      }
+    },
+    {
+      "name": "GB_ADDR_CONFIG",
+      "dword": 9790,
+      "value": 68,
+      "fields": {}
+    },
+    {
+      "name": "CP_STAT",
+      "dword": 8608,
+      "value": 0,
+      "fields": {}
+    },
+    {
+      "name": "CP_ME_CNTL",
+      "dword": 8630,
+      "value": 0,
+      "fields": {
+        "ME_HALT": 0,
+        "PFP_HALT": 0,
+        "CE_HALT": 0
+      }
+    },
+    {
+      "name": "CP_MEC_CNTL",
+      "dword": 8333,
+      "value": 0,
+      "fields": {}
+    },
+    {
+      "name": "CP_MAX_CONTEXT",
+      "dword": 12462,
+      "value": 7,
+      "fields": {}
+    },
+    {
+      "name": "CP_DEVICE_ID",
+      "dword": 12363,
+      "value": 1,
+      "fields": {}
+    },
+    {
+      "name": "CP_HQD_ACTIVE",
+      "dword": 12811,
+      "value": 0,
+      "fields": {}
+    },
+    {
+      "name": "GCVM_CONTEXT0_CNTL",
+      "dword": 10368,
+      "value": 8388097,
+      "fields": {
+        "enable": 1,
+        "depth": 0
+      }
+    },
+    {
+      "name": "GCVM_CONTEXT0_PT_LO32",
+      "dword": 10475,
+      "value": 1876951041,
+      "fields": {}
+    },
+    {
+      "name": "GCVM_INVALIDATE_ENG0_REQ",
+      "dword": 10403,
+      "value": 16252992,
+      "fields": {}
+    },
+    {
+      "name": "GCVM_INVALIDATE_ENG0_ACK",
+      "dword": 10421,
+      "value": 64,
+      "fields": {}
+    },
+    {
+      "name": "GRBM_GFX_INDEX",
+      "dword": 49664,
+      "value": 0,
+      "fields": {}
+    },
+    {
+      "name": "RLC_CNTL",
+      "dword": 60416,
+      "value": 1,
+      "fields": {
+        "RLC_ENABLE_F32": 1
+      }
+    },
+    {
+      "name": "RLC_PG_CNTL",
+      "dword": 60483,
+      "value": 0,
+      "fields": {
+        "no_smu_handshake": 0
+      }
+    },
+    {
+      "name": "RLC_CGCG_CGLS_CTRL",
+      "dword": 60489,
+      "value": 0,
+      "fields": {}
+    },
+    {
+      "name": "RLC_PG_ALWAYS_ON_WGP_MASK",
+      "dword": 60499,
+      "value": 31,
+      "fields": {}
+    },
+    {
+      "name": "RLC_SPM_MC_CNTL",
+      "dword": 60529,
+      "value": 15,
+      "fields": {
+        "spm_vmid": 15
+      }
+    },
+    {
+      "name": "RLC_GPM_STAT",
+      "dword": 61038,
+      "value": 11796502,
+      "fields": {}
+    },
+    {
+      "name": "RLC_RLCS_BOOTLOAD_STATUS",
+      "dword": 61069,
+      "value": 0,
+      "fields": {
+        "bootload_complete": 0
+      }
+    },
+    {
+      "name": "RLC_CSIB_ADDR_LO",
+      "dword": 60578,
+      "value": 536784896,
+      "fields": {}
+    },
+    {
+      "name": "RLC_CSIB_ADDR_HI",
+      "dword": 60579,
+      "value": 244,
+      "fields": {}
+    },
+    {
+      "name": "RLC_CSIB_LENGTH",
+      "dword": 60580,
+      "value": 949,
+      "fields": {}
+    },
+    {
+      "name": "RLC_GPM_UCODE_ADDR",
+      "dword": 64353,
+      "value": 4294967295,
+      "fields": {}
+    },
+    {
+      "name": "RLC_GPM_UCODE_DATA",
+      "dword": 64354,
+      "value": 4294967295,
+      "fields": {}
+    },
+    {
+      "name": "THM_TCON_CUR_TMP",
+      "dword": 91648,
+      "value": 1692078063,
+      "fields": {
+        "temp_C": "100.75"
+      }
+    }
+  ]
+}

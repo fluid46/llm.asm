@@ -141,3 +141,160 @@ Remaining unknowns for the implementation (check on hardware): the exact
 `cp_hqd_pq_control` QUEUE_SIZE encoding for the chosen ring size, and whether
 `cp_hqd_aql_control.AQL_ENABLE` alone switches the queue to AQL dispatch (vs the
 KIQ path). `GFX10_MEC_HPD_SIZE` and `order_base_2` are in amdgpu's headers.
+
+## Register BAR: it is BAR5, not BAR0 (found 2026-12-08)
+
+The single most important addressing fact, and the one the bare-metal driver had
+wrong until now. `amdgpu_device.c`:
+
+```c
+if (adev->asic_type >= CHIP_BONAIRE) {
+        adev->rmmio_base = pci_resource_start(adev->pdev, 5);
+        adev->rmmio_size = pci_resource_len(adev->pdev, 5);
+```
+
+So the GC/RLC/CP register window is **BAR5**. On the BC-250 that is the 512 KiB
+non-prefetchable window at `0xfe800000`:
+
+| BAR | size | what it is |
+|---|---|---|
+| 0 | 256 MiB, prefetchable (`0xc0000000`) | framebuffer / VRAM aperture; the firmware's `BOOTFB` sits at its start (`c0000000-c02fffff`) |
+| 2 | 2 MiB, prefetchable (`0xd0000000`) | doorbell / other window |
+| 5 | 512 KiB, non-prefetchable (`0xfe800000`) | **register window — everything in `amd_regs.inc` is relative to this** |
+
+Consequence of using BAR0 (what the driver did): every `amd_rreg32`/`amd_wreg32`
+landed inside the VRAM aperture. Reads returned zeros/VRAM content, writes were
+dropped, so the RLC ucode load and every poll were no-ops. That is a much better
+explanation for "the RLC never comes up" than the SMU-handshake hypothesis, and
+it also means the "CC_GC_SHADER_ARRAY_CONFIG=0xffe00000" figure in the runbook
+was only ever observed through `umr` on Linux, never by our own image.
+
+### Reading registers from Linux does not work on this board
+
+Two attempts, both blocked:
+
+- `/dev/mem` → `EPERM` (`IO_STRICT_DEVMEM`).
+- `/sys/bus/pci/devices/0000:01:00.0/resourceN` → `pread` gives `EIO`, `mmap`
+  gives `EINVAL`, for every BAR. While the firmware framebuffer still owns the
+  start of BAR0 the `pci_iomap()` inside the sysfs read path fails; later, with
+  amdgpu loaded, reads either fail the same way or return a zero-filled page.
+
+So register dumps come from the image itself, which has direct MMIO access by
+construction. `bc250/tools/pci_regdump.py` is kept for the cases where the sysfs
+path does work, but the bring-up marker/dump path is authoritative.
+
+## First silicon register truth, from the image itself (2026-12-08)
+
+Dumped by `amd_reg_dump` at three points in the bring-up (`\LLMR1/2/3.DAT`,
+decoded with `bc250/tools/decode_regdump.py`). This is the first register data
+this project has taken on the hardware with our own code.
+
+**Cold state (after MMIO bind, before any write)**
+
+| register | value | reading |
+|---|---|---|
+| `CC_GC_SHADER_ARRAY_CONFIG` | `0xfff80000` | inactive WGP = `0xfff8` → **3 WGP per shader array = 24 CU**. The board *ships* fused to 24 CU |
+| `SPI_PG_ENABLE_STATIC_WGP_MASK` | `0xffff` | all WGP nominally enabled at the SPI |
+| `RLC_PG_ALWAYS_ON_WGP_MASK` | `0x3` | 2 WGP always-on |
+| `RLC_CNTL` | `0` | RLC not enabled |
+| `RLC_CGCG_CGLS_CTRL` | `0x0001003c` | CG enabled by firmware |
+| `RLC_GPM_STAT` | `0x00f40016` | `GFX_POWER_STATUS=1`, `GFX_CLOCK_STATUS=1`, `RLC_BUSY=0`, `RLC_EXEC_ROM_CODE=1` → **RLC powered, clocked, idle, running ROM** |
+| `CP_ME_CNTL` | `0x15000000` | ME/PFP/CE all halted |
+| `CP_MEC_CNTL` | `0x50000000` | MEC in reset/halt |
+| `CP_MAX_CONTEXT` | `7` | firmware already programmed it |
+| `GCVM_CONTEXT0_CNTL` | `0x007ffe80` | VM context block alive |
+| `RLC_GPM_UCODE_ADDR/DATA` | `0xffffffff` | write-only ports; readback is meaningless |
+
+**Answers this gives**
+
+- **The 24-vs-40 CU question is settled at the fuse level**: cold, the CC mask
+  reports 3 WGP/array (24 CU). The 40-CU unlock is not "restoring" 40 CU that were
+  always there — it overrides a genuinely fused 24-CU part. Whether the extra CUs
+  execute correctly is still open, but the intent of the community patch is now
+  principled.
+- **Register writes demonstrably land** at BAR5: after stage 1 the same registers
+  read `CC=0xffe00000` (5 WGP/array), `SPI=0x1f`, `RLC_PG_ALWAYS_ON_WGP_MASK=0x1f`,
+  and after stage 2 `RLC_CGCG_CGLS_CTRL=0`, `RLC_PG_CNTL=0`. 40 CU masks are live.
+- **The RLC is not power/clock gated**, so a gated RLC cannot be the reason the
+  ucode port stalls. It sits in ROM code with `RLC_BUSY=0`.
+
+**Therefore:** the DIRECT ucode load stalls because the RLC's ucode-load path is
+not armed by anything we do — consistent with the hardware design intent, where
+the PSP (already running, `psp_v11_0_8`) loads RLC and everything downstream.
+The next question is answered by forcing the kernel onto the same path, see
+"Reference trace: forcing amdgpu's load type" below.
+
+## Reference trace: forcing amdgpu's load type (2026-12-08)
+
+The kernel can be told which firmware-load path to use, which turns it into an
+oracle on the *same silicon*:
+
+```
+Linux-amdgpu-direct     amdgpu.fw_load_type=0    # force direct (no PSP)
+Linux-amdgpu-backdoor   amdgpu.fw_load_type=3    # RLC backdoor autoload
+```
+
+Both are normal Linux boots (no wedge risk); the entries live in `bc250-cycle.sh`.
+
+**`fw_load_type=0` (direct) result**
+
+```
+amdgpu: register mmio base: 0xFE800000      <-- BAR5, confirms the fix above
+amdgpu: register mmio size: 524288
+amdgpu: detected ip block ... (common, gmc_v10_0, ih_v5_0, dm, gfx_v10_0, sdma_v5_0)
+amdgpu_ring_test_helper: ring kiq_0.2.1.0 test failed (-110)
+amdgpu: hw_init of IP block <gfx_v10_0> failed -110
+amdgpu: probe with driver amdgpu failed with error -110
+```
+
+Two things follow:
+
+1. There is **no SMU (mp0) IP block** on this board, and no PSP SOS load is
+   attempted in direct mode — so `amdgpu_pm_load_smu_firmware()` is a no-op here.
+   The "SMU must be loaded first" theory cannot be exercised through the kernel.
+2. `gfx_v10_0_rlc_resume` (the direct branch we ported) **does not error** — the
+   failure is later, in the CP/KIQ ring test. But `rlc_load_microcode` **never
+   verifies anything**: it writes the ucode stream and returns 0. Posted writes to
+   a port that is not draining are silently dropped, so the kernel "succeeds" at
+   the load and only discovers the truth when the CP never answers.
+
+Our own image stalls *inside* the first 1024 dwords of the same stream, because
+bare metal writes are followed by more writes until the posted-write credits run
+out, and the port never completes. Same root cause, different symptom: the RLC's
+GPM ucode port is not draining.
+
+**Conclusion so far:** the direct RLC load is not a viable path on this silicon.
+Either the PSP (already running as `psp_v11_0_8`) loads the RLC, or the RLC needs
+something we have not found to arm its ucode port. That is the decision point.
+
+## Cold vs working: the reference table (2026-12-08)
+
+`bc250/reference/amdgpu-postinit.json` is a dump of the same 30 registers taken
+while amdgpu had the GPU fully up (`card1`, `renderD128`, KIQ ring live, using
+`amdgpu.fw_load_type=3`). Compare against `\LLMR1.DAT` from our bare-metal run:
+
+| register | cold (bare metal) | working (amdgpu + PSP) |
+|---|---|---|
+| `CC_GC_SHADER_ARRAY_CONFIG` | `0xfff80000` (24 CU) | `0xffe00000` (40 CU) |
+| `SPI_PG_ENABLE_STATIC_WGP_MASK` | `0xffff` | `0x1f` |
+| `RLC_PG_ALWAYS_ON_WGP_MASK` | `0x3` | `0x1f` |
+| `CP_ME_CNTL` | `0x15000000` (halted) | `0x0` (running) |
+| `CP_MEC_CNTL` | `0x50000000` | `0x0` |
+| `CP_DEVICE_ID` | `0x0` | `0x1` |
+| `CP_MAX_CONTEXT` | `0x7` | `0x7` |
+| `GCVM_CONTEXT0_CNTL` | `0x007ffe80` | `0x007ffe01` (enabled) |
+| `GCVM_CONTEXT0_PT_LO32` | `0x0` | `0x6fe00001` (live page table) |
+| `RLC_CNTL` | `0x0` | `0x1` (enabled) |
+| `RLC_SPM_MC_CNTL` | `0x0` | `0xf` (vmid 15 - our value is right) |
+| `RLC_GPM_STAT` | `0x00f40016` | `0x00b40016` |
+| `RLC_RLCS_BOOTLOAD_STATUS` | `0x0` | **`0x0`** |
+| `RLC_CSIB_LENGTH` | `0x0` | `0x3b5` |
+
+Two results that change the code:
+
+- **`RLC_GPM_STAT[22]` (`RLC_EXEC_ROM_CODE`) is the RLC success criterion**: 1 in
+  ROM (no ucode), 0 when loaded microcode runs. Bring-up now writes marker
+  `0x841` (microcode running) or `0x842` (still in ROM) right after `rlc_start`.
+- **`RLC_RLCS_BOOTLOAD_STATUS` is 0 even on a working GPU.** The old stage-5 wait
+  on `BOOTLOAD_COMPLETE` was wrong; it is now diagnostic-only (and this is proof,
+  not a guess).

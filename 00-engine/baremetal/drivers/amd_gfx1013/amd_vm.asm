@@ -20,15 +20,16 @@
 %include "drivers/amd_gfx1013/amd_regs.inc"
 
 %define AMD_CP_ME_CNTL             (AMD_GC_BASE_DW + 0x0f56)
-%define AMD_CP_STAT                (AMD_GC_BASE_DW + 0x0f40)
 %define AMD_ME_HALT                (1 << 0x1c)
 %define AMD_PFP_HALT               (1 << 0x1a)
 %define AMD_CE_HALT                (1 << 0x18)
 
-%define AMD_GCVM_CONTEXT0_CNTL     0x1620
-%define AMD_GCVM_CONTEXT0_PT_LO32  0x168b
-%define AMD_GCVM_INVALIDATE_ENG0_REQ 0x1643
-%define AMD_GCVM_INVALIDATE_ENG0_ACK 0x1655
+; GCVM_* live at GC segment-0 offset + GC base (SOC15_REG_OFFSET(GC,0,...)),
+; i.e. absolute dword 0x1260 + local offset.
+%define AMD_GCVM_CONTEXT0_CNTL        (AMD_GC_BASE_DW + 0x1620)
+%define AMD_GCVM_CONTEXT0_PT_LO32     (AMD_GC_BASE_DW + 0x168b)   ; _PAGE_TABLE_BASE_ADDR_LO32
+%define AMD_GCVM_INVALIDATE_ENG0_REQ  (AMD_GC_BASE_DW + 0x1643)
+%define AMD_GCVM_INVALIDATE_ENG0_ACK  (AMD_GC_BASE_DW + 0x1655)
 ; ---- MEC/HQD AQL queue (kgd_hqd_load, gfx10) ----
 %define AMD_CP_MQD_BASE_ADDR        (AMD_GC_BASE_DW + 0x1fa9)
 %define AMD_CP_HQD_PQ_WPTR_HI       (AMD_GC_BASE_DW + 0x1fe0)
@@ -68,7 +69,7 @@ api amd_cp_enable
     ; poll CP_STAT == 0 (halted/idle)
     mov ecx, 50000
 .wait:
-    mov edi, AMD_CP_STAT
+    mov edi, AMD_MM_CP_STAT
     call amd_rreg32
     test eax, eax
     jz .ok

@@ -30,6 +30,7 @@ section .text
 %include "drivers/amd_gfx1013/amd_fw.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"
+%include "drivers/amd_gfx1013/amd_psp.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
@@ -37,6 +38,14 @@ section .text
 ; Host stubs for loader-only symbols the driver calls. The ESP boot marker has no
 ; meaning off-hardware; it exists so the driver's marker instrumentation links.
 amd_boot_marker:
+amd_boot_marker_val:
+amd_reg_dump:
+    ret
+; amd_lowmem is loader-only (uses boot services); the bring-up calls it via a
+; stub here so the driver logic still links on the host.
+amd_alloc_low:
+    mov qword [rsi], 0x10000000
+    mov eax, 1
     ret
 
 global _start
@@ -45,6 +54,7 @@ _start:
     call test_cu_config
     call test_cu_unlock
     call test_cp_pfp
+    call test_psp
     call test_rlc
     call test_cp_enable
     call test_vm_attach
@@ -179,6 +189,82 @@ test_cu_unlock:
 
 ; ---------------------------------------------------------------------------
 ; 2c. CP microcode load register sequence (PFP)
+
+; ---------------------------------------------------------------------------
+; PSP protocol logic: mailbox writes, frame layout, wptr advance, fence poll.
+; The synthetic BAR0 cannot answer like a real PSP, so the response poll is
+; expected to time out here; what is asserted is everything we emit.
+test_psp:
+    lea rbx, [fake_bar0]
+    ; mailbox pre-set: sOS ready
+    mov eax, 0x16080
+    mov dword [rbx+rax*4], 0x80000000
+    mov eax, 0x16083                  ; ring wptr
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+
+    ; wait_ready sees 0x80000000
+    mov ecx, 16
+    call amd_psp_wait_ready
+    cmp eax, 1
+    jne .fail
+    ; ... and nothing else
+    mov dword [rbx+0x16080*4], 0x00000123
+    mov ecx, 4
+    call amd_psp_wait_ready
+    test eax, eax
+    jnz .fail
+
+    ; ring create: mailbox writes are observable even though no PSP answers
+    mov dword [rbx+0x16080*4], 0x80000000
+    lea rdi, [amd_psp_ring_buf]
+    mov esi, 0x1000
+    call amd_psp_ring_create
+    lea rbx, [fake_bar0]
+    mov eax, 0x16085
+    mov rdx, amd_psp_ring_buf
+    cmp dword [rbx+rax*4], edx
+    jne .fail
+    mov eax, 0x16087
+    cmp dword [rbx+rax*4], 0x1000
+    jne .fail
+    mov eax, 0x16080
+    cmp dword [rbx+rax*4], 2 << 16
+    jne .fail
+
+    ; submit: frame contents + wptr advance, and a fence the model pre-sets
+    mov eax, 0x16083
+    mov dword [rbx+rax*4], 0          ; wptr = 0 -> frame 0
+    mov dword [amd_psp_fence_buf], 7          ; "PSP" completion value
+    lea rdi, [amd_psp_ring_buf]
+    mov esi, 0x1000
+    lea rdx, [amd_psp_cmd_buf]
+    lea rcx, [amd_psp_fence_buf]
+    mov r8d, 7
+    call amd_psp_submit
+    cmp eax, 1
+    jne .fail
+    lea rbx, [amd_psp_ring_buf]
+    lea rax, [amd_psp_cmd_buf]
+    cmp dword [rbx+0], eax            ; cmd_buf_addr_lo
+    jne .fail
+    lea rax, [amd_psp_fence_buf]
+    cmp dword [rbx+12], eax           ; fence_addr_lo
+    jne .fail
+    cmp dword [rbx+20], 7             ; fence_value
+    jne .fail
+    lea rbx, [fake_bar0]
+    mov eax, 0x16083
+    cmp dword [rbx+rax*4], 16         ; wptr advanced by one frame
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_psp]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_cp_pfp:
     lea rbx, [fake_bar0]
@@ -231,7 +317,7 @@ test_cp_pfp:
 test_rlc:
     lea rbx, [fake_bar0]
     ; autoload already complete, CP idle
-    mov eax, AMD_CP_STAT
+    mov eax, AMD_MM_CP_STAT
     mov dword [rbx+rax*4], 0
     mov eax, AMD_RLC_RLCS_BOOTLOAD_STATUS
     mov dword [rbx+rax*4], 0x80000000
@@ -328,7 +414,7 @@ test_rlc:
 ; ---------------------------------------------------------------------------
 test_cp_enable:
     lea rbx, [fake_bar0]
-    mov eax, AMD_CP_STAT
+    mov eax, AMD_MM_CP_STAT
     mov dword [rbx+rax*4], 0
     mov eax, AMD_CP_ME_CNTL
     mov dword [rbx+rax*4], 0
@@ -578,7 +664,7 @@ test_bringup:
     call mk_fw
 
     lea rbx, [fake_bar0]
-    mov eax, AMD_CP_STAT
+    mov eax, AMD_MM_CP_STAT
     mov dword [rbx+rax*4], 0
     mov eax, AMD_RLC_RLCS_BOOTLOAD_STATUS
     mov dword [rbx+rax*4], 0x80000000
@@ -982,6 +1068,7 @@ msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
 msg_cp:       db "FAIL: amd_cp_load_pfp", 10, 0
 msg_rlc:      db "FAIL: amd_rlc_*", 10, 0
+msg_psp:      db "FAIL: amd_psp_*", 10, 0
 msg_cpen:     db "FAIL: amd_cp_enable", 10, 0
 msg_vm:       db "FAIL: amd_vm_attach", 10, 0
 msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
@@ -1016,7 +1103,18 @@ hud_wait_tot:       resq 1
 amd_gpuvm_desc:     resq 6
 
 alignb 4096
-fake_bar0:          resb 0x60000           ; synthetic BAR0 (THM lives at 0x59800)
+fake_bar0:          resb 0x60000
+amd_psp_ring_buf:   resb 0x1000
+amd_psp_cmd_buf:    resb 0x400
+amd_psp_fence_buf:  resd 1
+amd_psp_fence_seq:  resd 1
+amd_psp_low_base:   resq 1
+amd_psp_ring_ptr:   resq 1
+amd_psp_cmd_ptr:    resq 1
+amd_psp_fence_ptr:  resq 1
+amd_psp_fw_type_tmp: resd 1
+amd_psp_tmr_ptr:    resq 1
+amd_psp_fwcopy_ptr: resq 1
 gpu_arena:          resb 8*4096
 gpuvm_desc:         resq 6
 walk_out:           resq 3

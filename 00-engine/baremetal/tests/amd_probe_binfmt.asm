@@ -73,8 +73,12 @@ amd_kern_payload:   dq 0
 amd_bringup_ctx:    times 160 db 0
 amd_bringup_stage:  dd 0
 amd_early_done:     dd 0
+amd_fb_bar:         dq 0
+amd_psp_fence_seq:  dd 0
+amd_regdump_buf:    times 332 db 0
+amd_marker_payload: dq 0
+amd_low_addr:       dq 0
 amd_pool_pa:        dq 0
-amd_oneshot_pending: dd 0
 amd_chain_ptr:      dq 0
 amd_img_handle:     dq 0
 amd_exit_size:      dq 0

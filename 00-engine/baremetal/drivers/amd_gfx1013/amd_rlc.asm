@@ -26,7 +26,6 @@
 %define AMD_RLC_CSIB_ADDR_HI           (AMD_GC_SEG1_DW + 0x4ca3)
 %define AMD_RLC_CSIB_ADDR_LO           (AMD_GC_SEG1_DW + 0x4ca2)
 %define AMD_RLC_CSIB_LENGTH            (AMD_GC_SEG1_DW + 0x4ca4)
-%define AMD_CP_STAT                    0x0f40          ; GC segment 0
 %define AMD_RLC_CGCG_CGLS_CTRL         (AMD_GC_SEG1_DW + 0x4c49)
 %define AMD_RLC_PG_CNTL_REG            (AMD_GC_SEG1_DW + 0x4c43)
 %define AMD_CP_MAX_CONTEXT             (AMD_GC_BASE_DW + 0x1e4e)
@@ -76,6 +75,8 @@ api amd_rlc_load
     mov edi, 0x8312
     call amd_boot_marker
     pop rdi
+    mov edi, 3
+    call amd_reg_dump                   ; after UCODE_ADDR=0x2000, before any dword
     xor ebx, ebx
 .loop:
     cmp ebx, r13d
@@ -156,7 +157,7 @@ api amd_rlc_wait_autoload
 .loop:
     test r12d, r12d
     jz .timeout
-    mov edi, AMD_CP_STAT
+    mov edi, AMD_MM_CP_STAT
     call amd_rreg32
     test eax, eax
     jnz .next

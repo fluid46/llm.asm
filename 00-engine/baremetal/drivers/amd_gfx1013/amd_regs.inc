@@ -36,6 +36,11 @@ default rel
 %endif
 
 ; --- IP block bases (dwords), from live IP_DISCOVERY ---
+; PCI BAR that holds the register window (not a register). amdgpu_device.c maps
+; rmmio from pci_resource_start(pdev, 5) for every asic >= CHIP_BONAIRE; BAR0 is
+; the framebuffer aperture and BAR2 the doorbell/other window.
+%define AMD_MMIO_BAR          5
+
 %define AMD_GC_BASE_DW        0x1260   ; GC base_address[0] (segment 0)
 %define AMD_GC_SEG1_DW        0xa000   ; GC base_address[1] (segment 1)
 %define AMD_GC_SEG2_DW        0x2402c00 ; GC base_address[2] (segment 2)
@@ -59,6 +64,7 @@ default rel
 %define AMD_LOC_RLC_GPM_STAT                  0x4e6e
 %define AMD_LOC_GB_ADDR_CONFIG                0x13de
 %define AMD_LOC_CP_MEC_CNTL                   0x0e2d
+%define AMD_LOC_CP_STAT                        0x0f40
 %define AMD_LOC_CP_HQD_ACTIVE                 0x0e77
 %define AMD_LOC_CP_MEC_RS64_CNTL              0x0e18
 
@@ -76,6 +82,7 @@ default rel
 %define AMD_MM_RLC_GPM_STAT                   (AMD_GC_SEG1_DW + AMD_LOC_RLC_GPM_STAT)
 %define AMD_MM_GB_ADDR_CONFIG                 (AMD_GC_BASE_DW + AMD_LOC_GB_ADDR_CONFIG)
 %define AMD_MM_CP_MEC_CNTL                    (AMD_GC_BASE_DW + AMD_LOC_CP_MEC_CNTL)
+%define AMD_MM_CP_STAT                         (AMD_GC_BASE_DW + AMD_LOC_CP_STAT)
 
 ; --- THM (thermal), base 0x16600; THM_TCON_CUR_TMP is THM offset 0 ---
 %define AMD_MM_THM_TCON_CUR_TMP               (AMD_THM_BASE_DW + 0x0000)

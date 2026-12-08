@@ -62,6 +62,25 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **SOC15 segment fix**: several registers (`RLC_*`, `GRBM_GFX_INDEX`, all
   `CP_*`) live in GC segment 1 (`0xa000`), not segment 0. Corrected in
   `amd_regs.inc`/`amd_cp.asm`. This was a real correctness bug.
+- **Register BAR fix (2026-12-08)**: the MMIO window is **BAR5**, not BAR0
+  (`amdgpu_device.c` maps `rmmio` from BAR5 for every asic >= Bonaire). BAR0 is
+  the 256 MiB framebuffer aperture, so every register access in the bring-up was
+  going into VRAM and being dropped. See `RESEARCH.md` "Register BAR".
+- **Base-offset audit (2026-12-08)**: `CP_STAT` and the three `GCVM_*` registers
+  used by GPUVM attach were missing the GC segment-0 base (`0x1260`).
+  `tests/reg_offsets.py` now checks all 21 register defines against
+  `gc_10_1_0_offset.h`: 0 mismatches.
+- **PSP path (2026-12-08)**: `amd_psp.asm` (mailbox probe, GPCOM ring create,
+  command submit with monotonic fence, `SETUP_TMR` / `LOAD_IP_FW` /
+  `AUTOLOAD_RLC`) and `amd_lowmem.asm` (`EFI_ALLOCATE_MAX_ADDRESS` inside the
+  firmware's 512 MiB GART aperture). On hardware: the PSP **processes our GPCOM
+  commands** (fence written, `resp.status == 0`) once the ring is below the
+  aperture; a ring at 6.4 GiB is accepted and silently ignored.
+  See `bc250/PSP_PLAN.md`.
+- **RLC order fix (2026-12-08)**: `rlc_start` now sets `RLC_PG_CNTL[23]` (no SMU
+  handshake) first, `rlc_stop` is a read-modify-write, and `update_spm_vmid`
+  (0xf) runs before start - matching the `AMDGPU_FW_LOAD_DIRECT` branch of
+  `gfx_v10_0_rlc_resume`.
 - **Firmware container** `amd_fw_pack.py` packs the 7 blobs into one `AMD_FW.BIN`
   and `amd_fw_container` looks them up; verified against the real blobs.
 - **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all

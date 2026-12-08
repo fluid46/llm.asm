@@ -78,6 +78,19 @@ api amd_gpu_bringup
     mov r12, rdi                      ; ctx
     sub rsp, 64                       ; [rsp+0] fw_out[44], pad
 
+    ; ---- 0: PSP mailbox probe (read-only) ----
+    ; The RLC cannot be loaded by hand on this silicon, so the PSP is the path.
+    ; This only reads C2PMSG_64 and reports whether the sOS already answers:
+    ; marker 0x8a1 = ready, 0x8a2 = no response. Raw values land in the register
+    ; dump (MP0_SMN_C2PMSG_64/67).
+    call amd_psp_probe
+    mov edi, 0x8a2
+    test eax, eax
+    jz .psp_reported
+    mov edi, 0x8a1
+.psp_reported:
+    call amd_boot_marker
+
     ; ---- 1: 40 CU ----
     push rdi
     mov edi, 0x81
@@ -91,13 +104,179 @@ api amd_gpu_bringup
     jz .fail1
 .s2:
     ; ---- 2: RLC stop + disable CG/PG ----
+    ; The PSP autoload branch of amdgpu never stops the RLC, so in PSP mode
+    ; (BC_FLAGS bit2) this whole stage is skipped.
+    mov eax, [r12+BC_FLAGS]
+    test eax, 4
+    jnz .s3
     push rdi
     mov edi, 0x82
     call amd_boot_marker
     pop rdi
     call amd_rlc_stop
     call amd_rlc_disable_cg_pg
+    mov edi, 2
+    call amd_reg_dump                   ; after stop + CG/PG off
 
+    ; ---- 2b: diagnostic stop (BC_FLAGS bit1) ----
+    ; Lets a cycle collect stage-0/1/2 state and return, instead of wedging on a
+    ; ucode load we already know cannot drain. Costs no power cycle.
+    mov eax, [r12+BC_FLAGS]
+    test eax, 2
+    jz .s3
+    mov eax, 13
+    jmp .out
+.s3:
+    mov eax, [r12+BC_FLAGS]
+    test eax, 4
+    jz .s3_direct
+
+    ; ---- 3 (PSP): GPCOM ring + AUTOLOAD_RLC ----
+    ; The RLC ucode port never drains for us (bc250/RESEARCH.md), but the PSP
+    ; does the load. Markers: 0x8b0 ring create, 0x8b1 autoload accepted,
+    ; 0x8b2 RLC out of ROM code, 0x8b3 state dumped.
+    push rdi
+    mov edi, 0x8b0
+    call amd_boot_marker
+    pop rdi
+    ; The PSP reaches memory only through the firmware's 512 MiB GART aperture,
+    ; so the ring/command/fence buffers must live below it - a buffer at 6.4 GiB
+    ; is accepted and then never read (the fence is never written either).
+    cmp qword [amd_psp_low_base], 0
+    jne .have_low
+    mov edi, 0x3000                  ; ring + cmd + fence, page aligned
+    lea rsi, [amd_psp_low_base]
+    call amd_alloc_low
+    test eax, eax
+    jz .fail_lowmem
+    mov rax, [amd_psp_low_base]
+    mov [amd_psp_ring_ptr], rax
+    add rax, 0x1000
+    mov [amd_psp_cmd_ptr], rax
+    add rax, 0x1000
+    mov [amd_psp_fence_ptr], rax
+.have_low:
+    mov edi, 0x8c0                   ; marker: ring physical address
+    mov rsi, [amd_psp_ring_ptr]
+    call amd_boot_marker_val
+    ; TMR + a low copy of the RLC microcode: the PSP reads both, so they must be
+    ; inside the same aperture as the ring, not wherever AllocatePool put the
+    ; firmware blob.
+    mov edi, 0x4000
+    lea rsi, [amd_psp_tmr_ptr]
+    call amd_alloc_low
+    test eax, eax
+    jz .fail_lowmem
+    mov edi, 0x10000
+    lea rsi, [amd_psp_fwcopy_ptr]
+    call amd_alloc_low
+    test eax, eax
+    jz .fail_lowmem
+    mov rdi, [amd_psp_tmr_ptr]       ; marker: TMR physical address
+    mov rsi, rdi
+    mov edi, 0x8c1
+    call amd_boot_marker_val
+    mov rdi, [amd_psp_ring_ptr]
+    mov esi, 0x1000
+    call amd_psp_ring_create
+    test eax, eax
+    jz .fail_ring
+    mov edi, 0x8b1
+    call amd_boot_marker
+
+    ; --- a: reserve the TMR (4 MiB) ---
+    mov rdi, [amd_psp_ring_ptr]
+    mov esi, 0x1000
+    mov rdx, [amd_psp_cmd_ptr]
+    mov rcx, [amd_psp_fence_ptr]
+    mov r8, [amd_psp_tmr_ptr]
+    mov r9d, 0x400000
+    call amd_psp_setup_tmr
+    mov ebx, eax
+    call .tmr_marker
+    cmp ebx, 1
+    jne .fail_tmr
+
+    ; --- b: copy the RLC microcode into low memory and load it as RLC_G ---
+    ; AMD_FW.BIN lives wherever AllocatePool put it (above the aperture), so the
+    ; microcode is copied down first. Layout comes from amd_fw_parse.
+    mov rdi, [r12+BC_RLC_PTR]
+    lea rsi, [rsp]
+    mov rdx, [r12+BC_RLC_LEN]
+    call amd_fw_parse
+    test eax, eax
+    jz .fail3
+    mov rdi, [amd_psp_fwcopy_ptr]
+    mov rsi, [r12+BC_RLC_PTR]
+    add rsi, [rsp+FW_UCODE_OFFSET]
+    mov ecx, [rsp+FW_UCODE_SIZE]
+    add ecx, 3
+    shr ecx, 2
+    rep movsd
+    mov rdi, [amd_psp_ring_ptr]
+    mov esi, 0x1000
+    mov rdx, [amd_psp_cmd_ptr]
+    mov rcx, [amd_psp_fence_ptr]
+    mov r8, [amd_psp_fwcopy_ptr]
+    mov r9d, [rsp+FW_UCODE_SIZE]
+    mov r10d, AMD_PSP_FW_TYPE_RLC_G
+    call amd_psp_load_ip_fw
+    mov ebx, eax
+    push rdi
+    mov edi, 0x8b5
+    call amd_boot_marker
+    pop rdi
+    cmp ebx, 1
+    jne .fail_ipfw
+
+    ; --- c: tell the PSP to start the RLC ---
+    mov rdi, [amd_psp_ring_ptr]
+    mov esi, 0x1000
+    mov rdx, [amd_psp_cmd_ptr]
+    mov rcx, [amd_psp_fence_ptr]
+    call amd_psp_autoload_rlc
+    mov ebx, eax                        ; amd_reg_dump below clobbers eax
+    cmp ebx, 1
+    je .autoload_ok
+    push rdi
+    mov edi, 4
+    call amd_reg_dump                   ; mailbox state at the point of failure
+    pop rdi
+    cmp ebx, 2
+    je .fail_fence
+    cmp ebx, 3
+    je .fail_status
+    jmp .fail_autoload
+.autoload_ok:
+    push rdi
+    mov edi, 0x8b2
+    call amd_boot_marker
+    pop rdi
+    ; autoload accepted: the PSP starts the RLC, so RLC_GPM_STAT[22]
+    ; (RLC_EXEC_ROM_CODE) must clear
+    mov ebx, 200000
+.poll_rlc:
+    mov edi, AMD_MM_RLC_GPM_STAT
+    call amd_rreg32
+    test eax, 0x00400000
+    jz .rlc_live
+    pause
+    dec ebx
+    jnz .poll_rlc
+    jmp .fail_rom
+.rlc_live:
+    push rdi
+    mov edi, 0x8b3
+    call amd_boot_marker
+    pop rdi
+    mov edi, 3
+    call amd_reg_dump                   ; state after the PSP autoload
+    mov eax, [r12+BC_FLAGS]
+    test eax, 2
+    jz .s9
+    mov eax, 13
+    jmp .out
+.s3_direct:
     ; ---- 3: RLC ucode load ----
     push rdi
     mov edi, 0x83
@@ -137,6 +316,19 @@ api amd_gpu_bringup
     call amd_boot_marker
     pop rdi
     call amd_rlc_start
+
+    ; Definition of done for RLC bring-up, measured on this board: in the
+    ; working amdgpu state RLC_GPM_STAT[22] (RLC_EXEC_ROM_CODE) is 0, i.e. the
+    ; loaded microcode runs; cold/without ucode it is 1 (ROM code). Marker 0x841
+    ; = microcode running, 0x842 = still in ROM.
+    mov edi, AMD_MM_RLC_GPM_STAT
+    call amd_rreg32
+    mov edi, 0x842
+    test eax, 0x00400000
+    jnz .rlc_rom
+    mov edi, 0x841
+.rlc_rom:
+    call amd_boot_marker
 
     ; ---- 5: RLC bootload status (diagnostic; DIRECT load does not wait) ----
     push rdi
@@ -224,6 +416,7 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail8
 
+.s9:
     ; ---- 9: CP max context ----
     push rdi
     mov edi, 0x89
@@ -337,6 +530,31 @@ api amd_gpu_bringup
     xor eax, eax
     jmp .out
 .fail1:  mov eax, 1
+    jmp .out
+.fail_ring:     mov eax, 0x33
+    jmp .out
+.fail_autoload: mov eax, 0x34
+    jmp .out
+    ; marker helper: ebx = result code of the last PSP command.
+    ; Lives here so it can only be reached by a call, never by fall-through:
+    ; a bare ret before the epilogue would leave rsp 64 bytes + 6 registers off.
+.tmr_marker:
+    push rdi
+    lea edi, [rbx+0x8b6]             ; 0x8b7 ok / 0x8b8 fence timeout / 0x8b9 status
+    call amd_boot_marker
+    pop rdi
+    ret
+.fail_tmr:      mov eax, 0x39
+    jmp .out
+.fail_ipfw:     mov eax, 0x3a
+    jmp .out
+.fail_lowmem:   mov eax, 0x38
+    jmp .out
+.fail_fence:    mov eax, 0x36
+    jmp .out
+.fail_status:   mov eax, 0x37
+    jmp .out
+.fail_rom:      mov eax, 0x35
     jmp .out
 .fail3:  mov eax, 3
     jmp .out

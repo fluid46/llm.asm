@@ -1,0 +1,63 @@
+; ============================================================================
+; drivers/amd_gfx1013/amd_lowmem.asm - low physical allocation for PSP buffers
+;
+; The PSP reaches system memory only through the GART aperture the firmware set
+; up (512 MiB, 0x0 - 0x1FFFFFFF on this board). Handing it a buffer at 6.4 GiB
+; does not fail loudly: the ring is accepted, never read, and the fence is never
+; written. Measured - see the tag-4 dump in bc250/RESEARCH.md.
+;
+; amd_alloc_low therefore requests memory with EFI_ALLOCATE_MAX_ADDRESS, which is
+; exactly "at or below this address", instead of scanning the memory map for
+; EfiConventionalMemory (that scan finds nothing: the low window is all
+; boot-services data, loader data and reservations).
+;
+; Must be called while boot services are still up: amd_early_init runs before
+; ExitBootServices, and the pages it returns show up as EfiLoaderData in the
+; memory map that build_tables later maps.
+; ============================================================================
+
+%define AMD_PSP_APERTURE_LIMIT  0x1FFFFFFF   ; highest address inside 512 MiB GART
+
+; ----------------------------------------------------------------------------
+; amd_alloc_low(rdi = bytes wanted, rsi = qword* physical address out)
+;   -> eax = 1 ok / 0 failed
+; ----------------------------------------------------------------------------
+api amd_alloc_low
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                     ; bytes wanted
+    mov r13, rsi                     ; out pointer
+
+    add r12, 0xfff                   ; round up to whole pages
+    jc .fail
+    and r12, -0x1000
+
+    mov qword [amd_low_addr], AMD_PSP_APERTURE_LIMIT
+    mov edi, 1                       ; AllocateMaxAddress
+    mov esi, 2                       ; EfiLoaderData
+    mov rdx, r12
+    shr rdx, 12                      ; page count
+    lea rcx, [amd_low_addr]          ; in: highest address, out: granted address
+    boot_call 40
+    test rax, rax
+    js .fail
+    mov rax, [amd_low_addr]
+    test rax, rax
+    jz .fail
+    cmp rax, AMD_PSP_APERTURE_LIMIT
+    ja .fail                         ; firmware ignored the bound: do not use it
+    mov [r13], rax
+    mov eax, 1
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
