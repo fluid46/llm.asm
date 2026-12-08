@@ -478,6 +478,7 @@ check_model:
 %include "net/udp_dhcp.inc"
 %include "net/tcp.inc"
 %include "net/http_openai.inc"
+%ifndef GPU_TARGET_GFX1013
 %include "drivers/nvidia_ga10x/r610_rpc.asm"
 %include "drivers/nvidia_ga10x/radix3.asm"
 %include "drivers/nvidia_ga10x/vbios_fwsec.asm"
@@ -485,6 +486,12 @@ check_model:
 %include "drivers/nvidia_ga10x/ga10x_probe.inc"
 %include "drivers/nvidia_ga10x/ga10x_m1.inc"
 %include "drivers/nvidia_ga10x/ga10x_m2.inc"
+%else
+%include "drivers/amd_gfx1013/amd_mmio.asm"
+%include "drivers/amd_gfx1013/amd_gpuvm.asm"
+%include "drivers/amd_gfx1013/amd_hal.asm"
+%include "drivers/amd_gfx1013/amd_probe.inc"
+%endif
 %ifdef QWEN35_ENGINE
 %include "ui/tui_hud.inc"
 %include "os/chat_families.inc"
@@ -492,9 +499,13 @@ check_model:
 %include "os/app_fs.inc"
 %include "os/wm_split.inc"
 %include "os/agent_harness.inc"
+%ifndef GPU_TARGET_GFX1013
 %include "drivers/nvidia_ga10x/ga10x_qwen35.inc"
+%endif
 %else
+%ifndef GPU_TARGET_GFX1013
 %include "drivers/nvidia_ga10x/ga10x_m3.inc"
+%endif
 %endif
 %include "tests/shared.inc"
 align 4096, db 0
@@ -508,6 +519,9 @@ align 8,db 0
 manifest:
 %include "build/manifest.inc"
 %include "data.inc"
+%ifdef GPU_TARGET_GFX1013
+%include "drivers/amd_gfx1013/amd_data.inc"
+%endif
 %include "build/ga102_blobs.inc"
 align 512, db 0
 data_end:

@@ -5,7 +5,11 @@ TARGET ?= nvidia-ga10x
 include ../targets/$(TARGET).mk
 
 DRV_DIR := drivers/$(GPU_DRIVER)
-GPU := r610_rpc radix3 vbios_fwsec gmmu_v2
+# Driver source objects for the standalone libgpu.so build. NVIDIA targets use the
+# r610/radix/gmmu utility set; the AMD target is include-only (its state lives in
+# state.inc) and builds no standalone objects.
+DRIVER_SRCS ?= r610_rpc radix3 vbios_fwsec gmmu_v2
+GPU := $(DRIVER_SRCS)
 OBJECTS := $(addprefix build/,$(addsuffix .o,$(GPU)))
 FIRMWARE ?= $(GSP_FIRMWARE)
 MODEL ?= /mnt/ssd/models/qwen3-0.6b/asm-q8_0/qwen3-0.6b-q8_0-fp16s.asmbin
@@ -15,7 +19,7 @@ NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 
 .PHONY: all qwen35-efi iso media boot verify clean
 
-all: build/BOOTX64.EFI build/libgpu.so
+all: build/BOOTX64.EFI $(if $(OBJECTS),build/libgpu.so)
 
 build:
 	mkdir -p $@
@@ -49,7 +53,7 @@ iso: build/BOOTX64_QWEN35.EFI
 	@if [ -z "$(GGUF)" ]; then echo "Usage: make iso GGUF=/path/to/model.gguf [PLE_GGUF=/path/to/ple.gguf] [TARGET=nvidia-ga10x] [ISO_OUT=out.iso]"; exit 1; fi
 	bash qwen35/pack_iso.sh "$(GGUF)" "$(ISO_OUT)" build/BOOTX64_QWEN35.EFI build/GSP.DAT "$(PLE_GGUF)"
 
-build/%.o: $(DRV_DIR)/%.asm $(DRV_DIR)/r610_structs.inc | build
+build/%.o: $(DRV_DIR)/%.asm $(wildcard $(DRV_DIR)/r610_structs.inc) $(wildcard $(DRV_DIR)/amd_regs.inc) | build
 	nasm -Wall -Werror -f elf64 $< -o $@
 
 build/libgpu.so: $(OBJECTS)

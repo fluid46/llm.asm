@@ -75,6 +75,17 @@ gpu_bar0: resq 1
 gpu_bar1: resq 1
 gpu_bar3: resq 1
 gpu_pci_id: resd 1
+
+%ifdef GPU_TARGET_GFX1013
+; --- AMD gfx1013 (BC-250) driver state ---
+amd_bar0:           resq 1
+amd_cu_info:        resb 32
+amd_gpuvm_desc:     resq 6
+amd_usable_fb_size: resq 1
+amd_aql_ring_base:  resq 1
+amd_aql_doorbell:   resq 1
+amd_aql_wptr:       resq 1
+%endif
 resd 1
 gpu_name_ptr: resq 1
 gpu_arch_ptr: resq 1

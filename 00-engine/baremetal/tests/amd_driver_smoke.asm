@@ -1,0 +1,282 @@
+; ============================================================================
+; baremetal/tests/amd_driver_smoke.asm - host-side unit test for the AMD gfx1013
+; bare-metal driver logic (amd_mmio / amd_gpuvm / amd_hal).
+;
+; Builds a static Linux ELF (nasm -f elf64 + ld) and runs on the dev host. It
+; backs BAR0 with a synthetic MMIO page so the exact register-offset arithmetic
+; used on real hardware is exercised, then checks:
+;   1. amd_popcount
+;   2. amd_detect_cu_config   (40/40, and 24-enumerated/40-dispatched)
+;   3. amd_gpuvm_map/_walk    (PA + aperture round-trip)
+;   4. driver_query_telemetry (THM CUR_TEMP decode -> deg C)
+;   5. driver_alloc           (coherent + GTT bump allocation)
+;
+; This validates the *logic*, not the silicon. Real-BC-250 MMIO validation is a
+; separate step (see bc250/TODO.md).
+;
+; Build:  nasm -f elf64 -I. -o build/amd_driver_smoke.o tests/amd_driver_smoke.asm
+;         ld -static -nostdlib -o build/amd_driver_smoke build/amd_driver_smoke.o
+; ============================================================================
+
+bits 64
+default rel
+
+%include "drivers/amd_gfx1013/amd_regs.inc"
+
+section .text
+%include "drivers/amd_gfx1013/amd_mmio.asm"
+%include "drivers/amd_gfx1013/amd_gpuvm.asm"
+%include "drivers/amd_gfx1013/amd_hal.asm"
+
+global _start
+_start:
+    call test_popcount
+    call test_cu_config
+    call test_gpuvm
+    call test_telemetry
+    call test_alloc
+
+    mov edi, [failures]                   ; exit(failures)
+    mov eax, 60
+    syscall
+    hlt
+
+; ---------------------------------------------------------------------------
+test_popcount:
+    mov edi, 0x1f
+    call amd_popcount
+    cmp eax, 5
+    jne .fail
+    mov edi, 0
+    call amd_popcount
+    test eax, eax
+    jnz .fail
+    mov edi, 0xffffffff
+    call amd_popcount
+    cmp eax, 32
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_popcount]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+test_cu_config:
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    mov dword [rbx+rax*4], 0xffe00000
+    mov eax, AMD_MM_GC_USER_SHADER_ARRAY_CONFIG
+    mov dword [rbx+rax*4], 0x00000000
+    mov eax, AMD_MM_SPI_PG_ENABLE_STATIC_WGP_MASK
+    mov dword [rbx+rax*4], 0x0000001f
+    mov eax, AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK
+    mov dword [rbx+rax*4], 0x0000001f
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [amd_cu_info]
+    call amd_detect_cu_config
+    test eax, eax
+    jz .fail
+    cmp dword [amd_cu_info+AMD_CU_DISPATCH_CU], 40
+    jne .fail
+    cmp dword [amd_cu_info+AMD_CU_ENUM_CU], 40
+    jne .fail
+
+    ; community "half unlocked" state: CC harvested (0xfff80000), SPI open.
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CC_GC_SHADER_ARRAY_CONFIG
+    mov dword [rbx+rax*4], 0xfff80000
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [amd_cu_info]
+    call amd_detect_cu_config
+    cmp dword [amd_cu_info+AMD_CU_DISPATCH_CU], 40
+    jne .fail
+    cmp dword [amd_cu_info+AMD_CU_ENUM_CU], 24
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_cu]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+test_gpuvm:
+    lea rax, [gpu_arena]
+    mov [gpuvm_desc+0], rax
+    mov qword [gpuvm_desc+8], 0x01000000
+    mov qword [gpuvm_desc+16], 8
+    mov qword [gpuvm_desc+24], 0
+    mov qword [gpuvm_desc+32], 1
+    mov qword [gpuvm_desc+40], 0
+    lea rdi, [gpuvm_desc]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x20000000
+    mov rdx, 0x50000000
+    mov ecx, 12
+    mov r8d, 1
+    call amd_gpuvm_map
+    test eax, eax
+    jz .fail
+
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x00001000
+    mov rdx, 0x40000000
+    mov ecx, 12
+    mov r8d, 1
+    call amd_gpuvm_map
+    test eax, eax
+    jz .fail
+
+    ; remapping the same VA must fail
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x00001000
+    mov rdx, 0x40000000
+    mov ecx, 12
+    mov r8d, 1
+    call amd_gpuvm_map
+    test eax, eax
+    jnz .fail
+
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x20000000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    cmp qword [walk_out+0], 0x50000000
+    jne .fail
+    cmp dword [walk_out+8], 1
+    jne .fail
+    cmp qword [walk_out+16], 4096
+    jne .fail
+
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x00001000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    cmp qword [walk_out+0], 0x40000000
+    jne .fail
+
+    ; unmapped VA must fail
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x00002000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_gpuvm]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+test_telemetry:
+    mov eax, 45
+    shl eax, 3
+    shl rax, 21                           ; (45 C) in THM CUR_TEMP units
+    lea rbx, [fake_bar0]
+    mov edx, AMD_MM_THM_TCON_CUR_TMP
+    mov [rbx+rdx*4], eax
+    mov eax, AMD_MM_GRBM_STATUS
+    mov dword [rbx+rax*4], 0x80000000      ; GRBM_STATUS.GUI_ACTIVE
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    xor edi, edi
+    call driver_query_telemetry
+    cmp dword [hud_temp_c], 45
+    jne .fail
+    cmp dword [hud_pstate_num], 0
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_tele]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+test_alloc:
+    mov qword [m2_vram_base], 0x10000000
+    mov qword [m2_vram_cur], 0x10000000
+    mov qword [m2_vram_limit], 0x20000000
+    mov rdi, 4096
+    xor esi, esi                          ; GTT/VRAM path -> 2 MiB aligned
+    call driver_alloc
+    cmp rax, 0x10000000
+    jne .fail
+    cmp qword [m2_vram_cur], 0x10200000
+    jne .fail
+    mov rdi, 8192
+    mov esi, 2                            ; coherent path -> page aligned
+    call driver_alloc
+    cmp rax, 0x10200000
+    jne .fail
+    cmp qword [m2_vram_cur], 0x10202000
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_alloc]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
+print:
+    push rdi
+    xor edx, edx
+.strlen:
+    cmp byte [rdi+rdx], 0
+    je .go
+    inc rdx
+    jmp .strlen
+.go:
+    pop rsi
+    mov eax, 1
+    mov edi, 2
+    syscall
+    ret
+
+section .data
+failures:     dd 0
+msg_popcount: db "FAIL: amd_popcount", 10, 0
+msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
+msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
+msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
+msg_alloc:    db "FAIL: driver_alloc", 10, 0
+
+section .bss
+; --- driver state (normally in state.inc for the GUEST build) ---
+amd_bar0:           resq 1
+amd_cu_info:        resb 32
+amd_usable_fb_size: resq 1
+amd_aql_ring_base:  resq 1
+amd_aql_doorbell:   resq 1
+amd_aql_wptr:       resq 1
+gpu_bar0:           resq 1
+m1_usable_fb:       resq 1
+m2_vram_base:       resq 1
+m2_vram_cur:        resq 1
+m2_vram_limit:      resq 1
+hud_temp_c:         resd 1
+hud_pstate_num:     resd 1
+hud_wait_busy:      resq 1
+hud_wait_tot:       resq 1
+amd_gpuvm_desc:     resq 6
+
+alignb 4096
+fake_bar0:          resb 0x60000           ; synthetic BAR0 (THM lives at 0x59800)
+gpu_arena:          resb 8*4096
+gpuvm_desc:         resq 6
+walk_out:           resq 3
