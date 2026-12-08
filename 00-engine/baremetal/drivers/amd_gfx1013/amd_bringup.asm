@@ -166,16 +166,28 @@ api amd_gpu_bringup
     ; TMR + a low copy of the RLC microcode: the PSP reads both, so they must be
     ; inside the same aperture as the ring, not wherever AllocatePool put the
     ; firmware blob.
+    ;
+    ; What the kernel actually does on this board is the reference:
+    ;   psp_v11_0_8 => psp->autoload_supported = false (upstream psp_early_init,
+    ;   IP 11.0.8 + AMD_APU_IS_CYAN_SKILLFISH2) and the 11.0.8 funcs table has
+    ;   no init_microcode, so the kernel loads no SOS and therefore has no TOC
+    ;   (psp->toc.start_addr stays NULL => psp_load_toc is never called).
+    ;   Its flow is SETUP_TMR(default 4 MiB) -> LOAD_IP_FW(each image) ->
+    ;   gfx rlc_start (RLC_CNTL.RLC_ENABLE_F32 = 1); the RLC then runs the image
+    ;   the PSP placed in TMR. It never sends LOAD_TOC and never sends
+    ;   AUTOLOAD_RLC. Mirror that.
+    ;
     ; The TMR size offered to the PSP and the size allocated for it must be the
-    ; same. They were not (16 KiB allocated, 4 MiB declared), so the PSP wrote
-    ; four megabytes starting inside a sixteen kilobyte region - memory damage
-    ; that looked exactly like a bus hang.
+    ; same, and it is 1 MiB aligned (PSP_TMR_ALIGNMENT). The old mismatch (16 KiB
+    ; allocated, 4 MiB declared) and the page-only alignment are the plausible
+    ; causes of the LOAD_IP_FW bus wedge.
     mov edi, AMD_PSP_TMR_SIZE
-    lea rsi, [amd_psp_tmr_ptr]
-    call amd_alloc_low
+    mov esi, 0x100000                ; 1 MiB alignment (PSP_TMR_ALIGNMENT)
+    lea rdx, [amd_psp_tmr_ptr]
+    call amd_alloc_low_aligned
     test eax, eax
     jz .fail_lowmem
-    mov edi, 0x10000
+    mov edi, 0x80000                 ; 512 KiB: fits one full IP image
     lea rsi, [amd_psp_fwcopy_ptr]
     call amd_alloc_low
     test eax, eax
@@ -192,7 +204,7 @@ api amd_gpu_bringup
     mov edi, 0x8b1
     call amd_boot_marker
 
-    ; --- a: reserve the TMR (4 MiB) ---
+    ; --- a: reserve the TMR (4 MiB, virt_phy_addr=1, system_phy_addr set) ---
     mov rdi, [amd_psp_ring_ptr]
     mov esi, 0x1000
     mov rdx, [amd_psp_cmd_ptr]
@@ -205,21 +217,11 @@ api amd_gpu_bringup
     cmp ebx, 1
     jne .fail_tmr
 
-    ; --- b: load the RLC image ourselves (opt-in: \LLMPSPFW) ---
-    ; The working Linux boot used the RLC *backdoor* autoload (fw_load_type=3),
-    ; where the PSP's own sOS already carries the graphics images and only needs
-    ; a TMR to place them in - no LOAD_TOC, no LOAD_IP_FW. Sending LOAD_IP_FW
-    ; without the TOC is what wedged the previous cycle (marker 0x8b7 then
-    ; silence), so it is opt-in while the autoload path is tried first.
-    mov edi, 0x8b8                   ; marker: reached the firmware step decision
-    call amd_boot_marker
-    lea rdi, [amd_psp_fw_flag_name]
-    call amd_file_exists
-    test eax, eax
-    jz .skip_ipfw
-    ; --- b: copy the RLC microcode into low memory and load it as RLC_G ---
+    ; --- b: copy the RLC_G image down and LOAD_IP_FW it (fw_type 8) ---
     ; AMD_FW.BIN lives wherever AllocatePool put it (above the aperture), so the
     ; microcode is copied down first. Layout comes from amd_fw_parse.
+    mov edi, 0x8b8                   ; marker: about to issue LOAD_IP_FW
+    call amd_boot_marker
     mov rdi, [r12+BC_RLC_PTR]
     lea rsi, [rsp]
     mov rdx, [r12+BC_RLC_LEN]
@@ -243,38 +245,29 @@ api amd_gpu_bringup
     call amd_psp_load_ip_fw
     mov ebx, eax
     push rdi
-    mov edi, 0x8b5
+    mov edi, 0x8b5                   ; marker: LOAD_IP_FW(RLC_G) returned
     call amd_boot_marker
     pop rdi
     cmp ebx, 1
     jne .fail_ipfw
-.skip_ipfw:
-    ; --- c: tell the PSP to start the RLC ---
-    mov rdi, [amd_psp_ring_ptr]
-    mov esi, 0x1000
-    mov rdx, [amd_psp_cmd_ptr]
-    mov rcx, [amd_psp_fence_ptr]
-    call amd_psp_autoload_rlc
-    mov ebx, eax                        ; amd_reg_dump below clobbers eax
-    cmp ebx, 1
-    je .autoload_ok
+
+    ; --- c: stop the RLC, disable CG/PG, unmapped SPM VMID, then start it ---
+    ; Mirror gfx_v10_0_rlc_resume's non-autoload branch: stop -> CG/PG off ->
+    ; update_spm_vmid(0xf) -> start. init_csb is skipped: there is no valid
+    ; clear-state buffer yet, and a cold RLC (CSIB=0) started by the direct path
+    ; did not fault. The RLC then fetches the TMR image.
+    call amd_rlc_stop
+    call amd_rlc_disable_cg_pg
+    mov edi, 0xf
+    call amd_rlc_spm_vmid
     push rdi
-    mov edi, 4
-    call amd_reg_dump                   ; mailbox state at the point of failure
-    pop rdi
-    cmp ebx, 2
-    je .fail_fence
-    cmp ebx, 3
-    je .fail_status
-    jmp .fail_autoload
-.autoload_ok:
-    push rdi
-    mov edi, 0x8b2
+    mov edi, 0x8b2                   ; marker: about to start the RLC
     call amd_boot_marker
     pop rdi
-    ; autoload accepted: the PSP starts the RLC, so RLC_GPM_STAT[22]
-    ; (RLC_EXEC_ROM_CODE) must clear
-    mov ebx, 200000
+    call amd_rlc_start
+
+    ; RLC_GPM_STAT[22] (RLC_EXEC_ROM_CODE): 1 = ROM, 0 = loaded ucode running.
+    mov ebx, 2000000
 .poll_rlc:
     mov edi, AMD_MM_RLC_GPM_STAT
     call amd_rreg32
@@ -286,11 +279,11 @@ api amd_gpu_bringup
     jmp .fail_rom
 .rlc_live:
     push rdi
-    mov edi, 0x8b3
+    mov edi, 0x8b3                   ; marker: RLC out of ROM
     call amd_boot_marker
     pop rdi
     mov edi, 3
-    call amd_reg_dump                   ; state after the PSP autoload
+    call amd_reg_dump                ; state after the PSP load + RLC start
     mov eax, [r12+BC_FLAGS]
     test eax, 2
     jz .s9

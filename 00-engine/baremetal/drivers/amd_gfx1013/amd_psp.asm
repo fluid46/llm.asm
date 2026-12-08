@@ -334,7 +334,8 @@ api amd_psp_autoload_rlc
 ; amd_psp_setup_tmr(rdi = ring, esi = ring size, rdx = cmd buf, rcx = fence,
 ;                   r8 = tmr address, r9d = tmr size)
 ;   -> eax = 1 ok / 2 fence timeout / 3 status
-; struct psp_gfx_cmd_setup_tmr at +28: addr_lo, addr_hi, size, flags(0).
+; struct psp_gfx_cmd_setup_tmr at +28:
+;   lo, hi, size, bitfield, system_phy_addr_lo, system_phy_addr_hi.
 ; ----------------------------------------------------------------------------
 api amd_psp_setup_tmr
     push rbp
@@ -358,6 +359,15 @@ api amd_psp_setup_tmr
     shr rax, 32
     mov [r14+32], eax
     mov [r14+36], ebp
+    ; amdgpu sets bitfield.virt_phy_addr = 1 and passes the system physical
+    ; address too (psp_prep_tmr_cmd_buf). Without these the PSP gets tmr_flags=0
+    ; and system_phy_addr=0 - the shape that preceded the LOAD_IP_FW bus wedge.
+    mov dword [r14+40], 2            ; bitfield.virt_phy_addr = 1
+    mov eax, ebx
+    mov [r14+44], eax                ; system_phy_addr_lo (= buf addr here)
+    mov rax, rbx
+    shr rax, 32
+    mov [r14+48], eax                ; system_phy_addr_hi
 
     mov rdi, r12
     mov esi, r13d

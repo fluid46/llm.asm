@@ -63,3 +63,71 @@ api amd_alloc_low
     pop r12
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; amd_alloc_low_aligned(rdi = bytes, rsi = alignment, rdx = out)
+;   -> eax = 1 ok / 0 failed
+; Same as amd_alloc_low, but the returned base is rounded up to `alignment`
+; (a power of two) and the request is bounded so the aligned region still ends
+; below the aperture. amdgpu allocates the PSP TMR with PSP_TMR_ALIGNMENT
+; (1 MiB) - the PSP prefers a naturally aligned TMR - and the old page-aligned
+; buffer is a plausible cause of the LOAD_IP_FW bus wedge (a misaligned TMR is
+; what the PSP would write megabytes into at the wrong base).
+; ----------------------------------------------------------------------------
+api amd_alloc_low_aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                     ; bytes
+    mov r13, rsi                     ; alignment
+    mov r14, rdx                     ; out
+
+    add r12, 0xfff                   ; round bytes up to whole pages
+    jc .fail
+    and r12, -0x1000
+
+    mov rbx, r12                     ; request bytes + alignment so the
+    add rbx, r13                     ; round-up stays inside the allocation
+    jc .fail
+
+    mov rax, AMD_PSP_APERTURE_LIMIT  ; keep the aligned end below the aperture
+    sub rax, r13
+    mov [amd_low_addr], rax
+    mov edi, 1                       ; AllocateMaxAddress
+    mov esi, 2                       ; EfiLoaderData
+    mov rdx, rbx
+    shr rdx, 12                      ; page count
+    lea rcx, [amd_low_addr]
+    boot_call 40
+    test rax, rax
+    js .fail
+    mov rax, [amd_low_addr]
+    test rax, rax
+    jz .fail
+
+    lea rcx, [r13-1]                 ; round up to alignment
+    add rax, rcx
+    jc .fail
+    not rcx
+    and rax, rcx
+    mov rdx, rax
+    add rdx, r12                     ; aligned end
+    jc .fail
+    mov rcx, AMD_PSP_APERTURE_LIMIT
+    inc rcx
+    cmp rdx, rcx
+    ja .fail                         ; firmware ignored the bound: do not use it
+    mov [r14], rax
+    mov eax, 1
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret

@@ -50,6 +50,10 @@ amd_alloc_low:
     mov qword [rsi], 0x10000000
     mov eax, 1
     ret
+amd_alloc_low_aligned:               ; loader-only; same stub shape
+    mov qword [rdx], 0x10000000
+    mov eax, 1
+    ret
 
 global _start
 _start:
@@ -260,6 +264,61 @@ test_psp:
     lea rbx, [fake_bar0]
     mov eax, 0x16083
     cmp dword [rbx+rax*4], 16         ; wptr advanced by one frame
+    jne .fail
+
+    ; --- command-buffer byte assertions (regression guard for the fields the
+    ; PSP actually reads; the missing virt_phy_addr/system_phy_addr is the exact
+    ; deviation that preceded the hardware LOAD_IP_FW wedge) ---
+    ; struct psp_gfx_cmd_setup_tmr at cmd+28:
+    ;   lo, hi, size, bitfield(virt_phy_addr=1), system_phy_addr_lo, hi
+    mov dword [amd_psp_fence_buf], 1         ; next fence_seq value
+    lea rdi, [amd_psp_ring_buf]
+    mov esi, 0x1000
+    lea rdx, [amd_psp_cmd_buf]
+    lea rcx, [amd_psp_fence_buf]
+    mov r8, 0x12345678abcdef00
+    mov r9d, 0x400000
+    call amd_psp_setup_tmr
+    cmp eax, 1
+    jne .fail
+    lea rbx, [amd_psp_cmd_buf]
+    cmp dword [rbx+8], 5                     ; GFX_CMD_ID_SETUP_TMR
+    jne .fail
+    cmp dword [rbx+28], 0xabcdef00
+    jne .fail
+    cmp dword [rbx+32], 0x12345678
+    jne .fail
+    cmp dword [rbx+36], 0x400000
+    jne .fail
+    cmp dword [rbx+40], 2                    ; bitfield.virt_phy_addr = 1
+    jne .fail
+    cmp dword [rbx+44], 0xabcdef00           ; system_phy_addr_lo
+    jne .fail
+    cmp dword [rbx+48], 0x12345678           ; system_phy_addr_hi
+    jne .fail
+
+    ; struct psp_gfx_cmd_load_ip_fw at cmd+28: lo, hi, size, fw_type
+    mov dword [amd_psp_fence_buf], 2
+    lea rdi, [amd_psp_ring_buf]
+    mov esi, 0x1000
+    lea rdx, [amd_psp_cmd_buf]
+    lea rcx, [amd_psp_fence_buf]
+    mov r8, 0x0000000000100000
+    mov r9d, 0x61a0
+    mov r10d, 8
+    call amd_psp_load_ip_fw
+    cmp eax, 1
+    jne .fail
+    lea rbx, [amd_psp_cmd_buf]
+    cmp dword [rbx+8], 6                     ; GFX_CMD_ID_LOAD_IP_FW
+    jne .fail
+    cmp dword [rbx+28], 0x00100000
+    jne .fail
+    cmp dword [rbx+32], 0
+    jne .fail
+    cmp dword [rbx+36], 0x61a0
+    jne .fail
+    cmp dword [rbx+40], 8                    ; GFX_FW_TYPE_RLC_G
     jne .fail
     ret
 .fail:
