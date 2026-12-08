@@ -101,6 +101,23 @@ verify: build/libgpu.so build/native build/test_tiny_c build/native_http_sec
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_tiny_c.py build/test_tiny_c
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_http_security.py build/native_http_sec
 
+# --- AMD gfx1013 host tests (synthetic MMIO; no board required) --------------
+AMD_SRCS := $(wildcard drivers/amd_gfx1013/*)
+
+build/amd_driver_smoke: tests/amd_driver_smoke.asm $(AMD_SRCS) | build
+	nasm -Wall -f elf64 -I. $< -o $@.o
+	ld -static -nostdlib -o $@ $@.o
+
+build/amd_psp_sim: tests/amd_psp_sim.asm $(AMD_SRCS) | build
+	nasm -Wall -f elf64 -I. $< -o $@.o
+	ld -static -nostdlib -o $@ $@.o
+
+amd-tests: build/amd_driver_smoke build/amd_psp_sim
+	build/amd_driver_smoke
+	@echo "AMD driver smoke: PASS"
+	build/amd_psp_sim
+	@echo "AMD PSP simulator: PASS"
+
 clean:
 	rm -rf build
 	$(MAKE) -C qwen35 clean
