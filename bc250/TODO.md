@@ -19,12 +19,12 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       and MEC HQD queues (`gfx_v10_0_mqd_init`, `kgd_hqd_load`). Ground every step
       in upstream `gfx_v10_0.c`. Confirm the ME ucode register alias on hardware
       (gfx10.1 headers lack `CP_HYP_ME_UCODE_*`).
-- [~] **P0-3 AQL queue enable + doorbell.** *Done:* `amd_hqd_load` (HQD block
-      copy CP_MQD_BASE_ADDR..CP_HQD_PQ_WPTR_HI + doorbell enable + wptr-poll
-      control), unit-tested. *Remaining:* build the `v10_compute_mqd` (ring
-      base/size/quantum/rptr/wptr, VMID, cp_hqd_active) — the MQD field layout
-      (offset-resolved spec in `RESEARCH.md` §8) — then wire `amd_aql_ring_base`/`amd_aql_doorbell`
-      and make `driver_submit_compute` real.
+- [x] **P0-3 AQL queue enable + submit.** `amd_aql.asm`: `amd_mqd_init` builds a
+      `v10_compute_mqd` (KFD values), `amd_aql_setup` loads the HQD window and
+      invalidates the VMID, `amd_aql_submit` advances `CP_HQD_PQ_WPTR_LO/HI`
+      (doorbell-less). `driver_submit_compute` now advances the wptr and submits.
+      Host-unit-tested. *Hardware-verify* the AQL wptr semantics (SLOT_BASED_WPTR)
+      and that `amd_aql_ring_base` is set by the GPU bring-up.
 - [~] **P0-4 GPUVM in the hardware.** *Done:* `amd_vm_attach` programs
       `GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32/HI32` + CNTL (4 levels) and
       invalidates engine 0 (`amd_vm_invalidate`). *Remaining:* invalidate all

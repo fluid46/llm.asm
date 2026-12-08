@@ -30,6 +30,7 @@ section .text
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
+%include "drivers/amd_gfx1013/amd_aql.asm"
 
 global _start
 _start:
@@ -41,6 +42,7 @@ _start:
     call test_cp_enable
     call test_vm_attach
     call test_hqd_load
+    call test_aql
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -375,6 +377,7 @@ test_hqd_load:
     jb .fill
     lea rdi, [hqd_block]
     mov esi, 0x12345678
+    mov edx, 1
     call amd_hqd_load
     test eax, eax
     jz .fail
@@ -410,6 +413,93 @@ test_hqd_load:
     ret
 .fail:
     lea rdi, [msg_hqd]
+    call print
+    inc dword [failures]
+    ret
+
+
+; ---------------------------------------------------------------------------
+; 2g. AQL queue: MQD build + setup + submit
+; ---------------------------------------------------------------------------
+test_aql:
+    ; --- MQD contents ---
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000   ; mqd va
+    mov rdx, 0x0000000300002000   ; ring va
+    mov ecx, 4096                 ; ring size (1024 dwords -> QUEUE_SIZE 9)
+    xor r8d, r8d                  ; vmid 0
+    mov r9, 0x0000000400003000    ; eop va
+    mov r10, 0x0000000500004000   ; rptr report va
+    call amd_mqd_init
+    test eax, eax
+    jz .fail
+    lea rbx, [mqd_buf]
+    cmp dword [rbx+MQD_HEADER], 0xc0310800
+    jne .fail
+    cmp dword [rbx+MQD_HQD_ACTIVE], 1
+    jne .fail
+    cmp dword [rbx+MQD_AQL_CONTROL], 1
+    jne .fail
+    cmp dword [rbx+MQD_HQD_VMID], 0
+    jne .fail
+    ; pq base = ring va >> 8 = 0x0000000003000020 -> lo 0x03000020
+    cmp dword [rbx+MQD_PQ_BASE_LO], 0x03000020
+    jne .fail
+    ; QUEUE_SIZE = 9 in low bits
+    mov eax, [rbx+MQD_PQ_CONTROL]
+    and eax, 0xff
+    cmp eax, 9
+    jne .fail
+
+    ; --- setup loads the HQD window + invalidates ---
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000
+    mov rdx, 0x0000000300002000
+    mov ecx, 4096
+    xor r8d, r8d
+    mov r9, 0x0000000400003000
+    mov r10, 0x0000000500004000
+    call amd_aql_setup
+    test eax, eax
+    jz .fail
+    ; HQD window in fake BAR0 must equal mqd+0x1fc
+    lea rbx, [mqd_buf + 0x1fc]
+    lea r12, [fake_bar0]
+    xor ecx, ecx
+.cmp:
+    mov eax, AMD_CP_MQD_BASE_ADDR
+    add eax, ecx
+    mov edx, [r12+rax*4]
+    mov eax, [rbx+rcx*4]
+    cmp edx, eax
+    jne .fail
+    inc ecx
+    cmp ecx, 56
+    jb .cmp
+    ; doorbell disabled (en=0)
+    mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    mov edx, [r12+rax*4]
+    test edx, AMD_HQD_DOORBELL_EN
+    jnz .fail
+
+    ; --- submit advances the write pointer ---
+    mov esi, 0x40
+    call amd_aql_submit
+    lea r12, [fake_bar0]
+    mov eax, AMD_CP_HQD_PQ_WPTR_LO_REG
+    cmp dword [r12+rax*4], 0x40
+    jne .fail
+    mov eax, AMD_CP_HQD_PQ_WPTR_HI_REG
+    cmp dword [r12+rax*4], 0
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_aql]
     call print
     inc dword [failures]
     ret
@@ -569,6 +659,7 @@ msg_rlc:      db "FAIL: amd_rlc_*", 10, 0
 msg_cpen:     db "FAIL: amd_cp_enable", 10, 0
 msg_vm:       db "FAIL: amd_vm_attach", 10, 0
 msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
+msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -600,3 +691,4 @@ gpuvm_desc:         resq 6
 walk_out:           resq 3
 jt_data:            resd 4
 hqd_block:          resd 56
+mqd_buf:            resb 2048

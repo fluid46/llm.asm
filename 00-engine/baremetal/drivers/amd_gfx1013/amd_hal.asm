@@ -212,13 +212,17 @@ api driver_dma_copy
 ; when amd_aql_doorbell is set.
 ; ----------------------------------------------------------------------------
 api driver_submit_compute
-    mov rax, [amd_aql_doorbell]
+    ; rdi = AQL packet VA (coherent, already visible), rsi = num_dwords
+    mov rax, [amd_aql_ring_base]
     test rax, rax
     jz .no_queue
-    mov rdx, [amd_aql_wptr]
-    inc rdx
-    mov [amd_aql_wptr], rdx
-    mov [rax], edx
+    test rsi, rsi
+    jz .no_queue
+    mov eax, [amd_aql_wptr]
+    add eax, esi
+    mov [amd_aql_wptr], eax
+    mov esi, eax
+    call amd_aql_submit
 .no_queue:
     ret
 

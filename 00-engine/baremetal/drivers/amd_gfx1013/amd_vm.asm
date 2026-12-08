@@ -160,7 +160,7 @@ api amd_vm_attach
     pop rbx
     ret
 ; ----------------------------------------------------------------------------
-; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask) -> eax = 1
+; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask, edx = doorbell_en) -> eax = 1
 ; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
 ; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) verbatim from the MQD, then enable the
 ; doorbell logic. The MQD's cp_hqd_active field rides along in the block copy.
@@ -171,26 +171,31 @@ api amd_hqd_load
     push r12
     push r13
     push r14
+    push r15
     mov r12, rdi                     ; HQD block cpu ptr
     mov r13d, esi                    ; queue mask
-    mov r14d, AMD_CP_MQD_BASE_ADDR
+    mov r14d, edx                    ; doorbell_en
+    mov r15d, AMD_CP_MQD_BASE_ADDR
     xor ebx, ebx
 .copy:
     cmp ebx, AMD_HQD_BLOCK_REGS
     jae .doorbell
     mov esi, [r12+rbx*4]
-    mov edi, r14d
+    mov edi, r15d
     add edi, ebx
     call amd_wreg32
     inc ebx
     jmp .copy
 .doorbell:
+    test r14d, r14d
+    jz .no_doorbell
     mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     call amd_rreg32
     or eax, AMD_HQD_DOORBELL_EN
     mov esi, eax
     mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     call amd_wreg32
+.no_doorbell:
     test r13d, r13d
     jz .ok
     mov esi, r13d
@@ -198,6 +203,7 @@ api amd_hqd_load
     call amd_wreg32
 .ok:
     mov eax, 1
+    pop r15
     pop r14
     pop r13
     pop r12

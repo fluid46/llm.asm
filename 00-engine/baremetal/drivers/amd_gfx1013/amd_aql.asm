@@ -1,0 +1,237 @@
+; ============================================================================
+; drivers/amd_gfx1013/amd_aql.asm - gfx1013 AQL compute queue (KFD path)
+;
+; Builds a `v10_compute_mqd` for an AQL queue and submits by advancing the
+; hardware write pointer. Field offsets are from struct v10_compute_mqd
+; (drivers/gpu/drm/amd/include/v10_structs.h) and the values from the
+; authoritative KFD initialiser kfd_mqd_manager_v10.c (init_mqd/update_mqd).
+;
+; Queue model: no doorbell BAR. The MQD is built with DOORBELL_EN=0 and the
+; submit path writes CP_HQD_PQ_WPTR_LO/HI directly over MMIO. This keeps the
+; bare-metal driver self-contained (no doorbell aperture mapping).
+;
+; Status: unit-tested against a synthetic BAR0. NOT run on BC-250 silicon.
+;   - AQL write-pointer semantics (SLOT_BASED_WPTR) still need hardware
+;     confirmation; see bc250/TODO.md.
+;   - cp_hqd_active is set in the MQD, so loading the HQD activates the queue.
+; ============================================================================
+
+%include "drivers/amd_gfx1013/amd_regs.inc"
+
+; --- struct v10_compute_mqd offsets (dwords, from v10_structs.h) ---
+%define MQD_HEADER                0x000
+%define MQD_PIPELINESTAT          0x028
+%define MQD_STATIC_SE0            0x058
+%define MQD_STATIC_SE1            0x05c
+%define MQD_STATIC_SE2            0x064
+%define MQD_STATIC_SE3            0x068
+%define MQD_MISC_RESERVED         0x07c
+%define MQD_BASE_ADDR_LO          0x1fc
+%define MQD_BASE_ADDR_HI          0x200
+%define MQD_HQD_ACTIVE            0x204
+%define MQD_HQD_VMID              0x208
+%define MQD_PERSISTENT_STATE      0x20c
+%define MQD_QUEUE_PRIORITY        0x214
+%define MQD_QUANTUM               0x218
+%define MQD_PQ_BASE_LO            0x21c
+%define MQD_PQ_BASE_HI            0x220
+%define MQD_PQ_RPTR               0x224
+%define MQD_PQ_RPTR_REPORT_LO     0x228
+%define MQD_PQ_RPTR_REPORT_HI     0x22c
+%define MQD_PQ_WPTR_POLL_LO       0x230
+%define MQD_PQ_WPTR_POLL_HI       0x234
+%define MQD_PQ_DOORBELL_CONTROL   0x238
+%define MQD_PQ_CONTROL            0x240
+%define MQD_IB_CONTROL            0x250
+%define MQD_IQ_TIMER              0x254
+%define MQD_MQD_CONTROL           0x284
+%define MQD_EOP_BASE_LO           0x290
+%define MQD_EOP_BASE_HI           0x294
+%define MQD_EOP_CONTROL           0x298
+%define MQD_AQL_CONTROL           0x2d0
+%define MQD_PQ_WPTR_LO            0x2d4
+%define MQD_PQ_WPTR_HI            0x2d8
+%define MQD_SIZE_BYTES            2048
+%define MQD_HQD_BLOCK_OFF         0x1fc          ; amd_hqd_load window
+
+; --- field values (kfd_mqd_manager_v10.c) ---
+%define MQD_HDR_MAGIC             0xc0310800
+%define MQD_PRECOMPUTE            (1 << 0)        ; PRELOAD_REQ
+%define MQD_PRELOAD_SIZE          (0x53 << 8)
+%define MQD_QUANTUM_VAL           (1 | (1 << 4) | (1 << 8))
+%define MQD_MQDCTL_PRIV           (1 << 8)        ; CP_MQD_CONTROL.PRIV_STATE
+%define MQD_IB_MIN_AVAIL          (3 << 0x14)
+%define MQD_AQL_ENABLE            (1 << 0)        ; CP_HQD_AQL_CONTROL.CONTROL0
+%define PQCTL_RPTR_BLOCK_SIZE     (5 << 8)
+%define PQCTL_NO_UPDATE_RPTR      (1 << 0x1b)
+%define PQCTL_SLOT_BASED_WPTR     (2 << 0x12)
+%define PQCTL_QUEUE_FULL_EN       (1 << 0x0e)
+
+; --- HQD registers used for submit (absolute dword offsets) ---
+%define AMD_CP_HQD_PQ_WPTR_LO_REG   (AMD_GC_BASE_DW + 0x1fdf)
+%define AMD_CP_HQD_PQ_WPTR_HI_REG   (AMD_GC_BASE_DW + 0x1fe0)
+
+; ----------------------------------------------------------------------------
+; amd_mqd_init(rdi = mqd cpu ptr, rsi = mqd gpu va, rdx = ring gpu va,
+;              ecx = ring size bytes, r8d = vmid, r9 = eop gpu va,
+;              r10 = rptr report gpu va) -> eax = 1
+; ----------------------------------------------------------------------------
+api amd_mqd_init
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi                     ; mqd cpu ptr
+    mov r12, rsi                     ; mqd gpu va
+    mov r13, rdx                     ; ring gpu va
+    mov r14d, ecx                    ; ring size bytes
+    mov r15d, r8d                    ; vmid
+    mov rbp, r9                      ; eop gpu va
+    ; r10 = rptr report gpu va (saved on stack)
+    push r10
+
+    ; zero the MQD
+    mov rdi, rbx
+    xor eax, eax
+    mov ecx, MQD_SIZE_BYTES / 8
+    rep stosq
+
+    ; header + per-SE thread mgmt + misc
+    mov dword [rbx+MQD_HEADER], MQD_HDR_MAGIC
+    mov dword [rbx+MQD_PIPELINESTAT], 1
+    mov dword [rbx+MQD_STATIC_SE0], 0xffffffff
+    mov dword [rbx+MQD_STATIC_SE1], 0xffffffff
+    mov dword [rbx+MQD_STATIC_SE2], 0xffffffff
+    mov dword [rbx+MQD_STATIC_SE3], 0xffffffff
+    mov dword [rbx+MQD_MISC_RESERVED], 3
+
+    ; MQD self pointer
+    mov rax, r12
+    mov [rbx+MQD_BASE_ADDR_LO], eax
+    shr rax, 32
+    mov [rbx+MQD_BASE_ADDR_HI], eax
+    mov dword [rbx+MQD_HQD_ACTIVE], 1
+    mov [rbx+MQD_HQD_VMID], r15d
+    mov dword [rbx+MQD_MQD_CONTROL], MQD_MQDCTL_PRIV
+
+    ; persistent state + quantum
+    mov eax, MQD_PRECOMPUTE | MQD_PRELOAD_SIZE
+    mov [rbx+MQD_PERSISTENT_STATE], eax
+    mov dword [rbx+MQD_QUANTUM], MQD_QUANTUM_VAL
+    mov dword [rbx+MQD_QUEUE_PRIORITY], 0
+
+    ; PQ base = ring VA >> 8
+    mov rax, r13
+    shr rax, 8
+    mov [rbx+MQD_PQ_BASE_LO], eax
+    shr rax, 32
+    mov [rbx+MQD_PQ_BASE_HI], eax
+
+    ; PQ control: size (dwords log2 - 1), rptr block size, AQL bits
+    mov eax, r14d
+    shr eax, 2                       ; dwords
+    bsr eax, eax                     ; k = log2(dwords)
+    dec eax                          ; QUEUE_SIZE = k - 1
+    mov ecx, PQCTL_RPTR_BLOCK_SIZE | PQCTL_NO_UPDATE_RPTR | \
+             PQCTL_SLOT_BASED_WPTR | PQCTL_QUEUE_FULL_EN
+    or eax, ecx
+    mov [rbx+MQD_PQ_CONTROL], eax
+
+    mov dword [rbx+MQD_PQ_RPTR], 0
+    mov dword [rbx+MQD_PQ_WPTR_LO], 0
+    mov dword [rbx+MQD_PQ_WPTR_HI], 0
+    mov dword [rbx+MQD_PQ_DOORBELL_CONTROL], 0   ; no doorbell
+    mov dword [rbx+MQD_PQ_WPTR_POLL_LO], 0
+    mov dword [rbx+MQD_PQ_WPTR_POLL_HI], 0
+    mov dword [rbx+MQD_IB_CONTROL], MQD_IB_MIN_AVAIL
+    mov dword [rbx+MQD_IQ_TIMER], 0
+
+    ; rptr report address (GPU VA, low/high as-is per KFD)
+    pop r10
+    mov [rbx+MQD_PQ_RPTR_REPORT_LO], r10d
+    mov rax, r10
+    shr rax, 32
+    mov [rbx+MQD_PQ_RPTR_REPORT_HI], eax
+
+    ; EOP ring: base = eop VA >> 8, control EOP_SIZE = log2(eop_dwords) - 2 (<=0xA)
+    mov rax, rbp
+    shr rax, 8
+    mov [rbx+MQD_EOP_BASE_LO], eax
+    shr rax, 32
+    mov [rbx+MQD_EOP_BASE_HI], eax
+    mov eax, 2048                     ; GFX10_MEC_HPD_SIZE
+    shr eax, 2                        ; dwords (512)
+    bsr eax, eax                      ; 9
+    dec eax                           ; ffs-2 == bsr-1 == 8 for 512 dwords
+    cmp eax, 0xa
+    jbe .eop_ok
+    mov eax, 0xa
+.eop_ok:
+    mov [rbx+MQD_EOP_CONTROL], eax
+
+    ; AQL enable
+    mov dword [rbx+MQD_AQL_CONTROL], MQD_AQL_ENABLE
+
+    mov eax, 1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_aql_setup(rdi = mqd cpu ptr, rsi = mqd gpu va, rdx = ring gpu va,
+;               ecx = ring size bytes, r8d = vmid, r9 = eop gpu va,
+;               r10 = rptr report gpu va) -> eax = 1
+; Build the MQD, load it into the HQD window, invalidate the VMID.
+; ----------------------------------------------------------------------------
+api amd_aql_setup
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, r8d
+    mov r13, r10
+    call amd_mqd_init
+    test eax, eax
+    jz .fail
+    ; load the HQD window (no doorbell)
+    lea rdi, [rbx + MQD_HQD_BLOCK_OFF]
+    xor esi, esi                      ; queue mask 0 (no wptr poller)
+    xor edx, edx                      ; doorbell_en = 0
+    call amd_hqd_load
+    ; flush the queue's VMID translations
+    mov esi, r12d
+    call amd_vm_invalidate
+    test eax, eax
+    jz .fail
+    mov eax, 1
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_aql_submit(esi = write pointer in dwords) -> eax = 1
+; Advance CP_HQD_PQ_WPTR_LO/HI so the CP fetches new AQL packets.
+; ----------------------------------------------------------------------------
+api amd_aql_submit
+    push r12
+    mov r12d, esi
+    mov esi, r12d
+    mov edi, AMD_CP_HQD_PQ_WPTR_LO_REG
+    call amd_wreg32
+    xor esi, esi
+    mov edi, AMD_CP_HQD_PQ_WPTR_HI_REG
+    call amd_wreg32
+    mov eax, 1
+    pop r12
+    ret

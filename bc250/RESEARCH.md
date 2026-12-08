@@ -130,6 +130,13 @@ spans 56 dwords to `cp_hqd_pq_wptr_hi` (+0x2D8).
 Then: `amd_hqd_load(mqd + 0x1fc, queue_mask)` to push the window into the HQD,
 and invalidate the queue's VMID via `amd_vm_invalidate`.
 
+**Implemented** in `amd_aql.asm` (values from KFD `kfd_mqd_manager_v10.c`, which
+is authoritative for gfx10 AQL). The driver uses the doorbell-less path: the MQD
+has `DOORBELL_EN=0` and submit writes `CP_HQD_PQ_WPTR_LO/HI` over MMIO, avoiding
+the doorbell aperture entirely (good for bare metal). NB: KFD also sets
+`PQ_CONTROL.NO_UPDATE_RPTR`, `SLOT_BASED_WPTR=2`, `QUEUE_FULL_EN`, and
+`DOORBELL_BIF_DROP`; these are encoded in the builder.
+
 Remaining unknowns for the implementation (check on hardware): the exact
 `cp_hqd_pq_control` QUEUE_SIZE encoding for the chosen ring size, and whether
 `cp_hqd_aql_control.AQL_ENABLE` alone switches the queue to AQL dispatch (vs the
