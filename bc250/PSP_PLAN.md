@@ -140,3 +140,43 @@ Every stage keeps the ESP evidence trail: `\LLMBOOT.DAT` markers plus
 `\LLMR<tag>.DAT` register dumps (`bc250/tools/decode_regdump.py`), and
 `\LLMDIAG` keeps a cycle from attempting the known-dead direct load so a run
 costs no power cycle.
+
+
+## Next implementation: LOAD_TOC (0x20) - handoff notes
+
+Everything needed is identified; this is mechanical but touches the SOS binary.
+
+**Where the TOC lives.** `psp_11_0_8_sos.bin` is a `psp_firmware_header_v1_0`
+followed by a table of `struct psp_fw_bin_desc` entries
+(`{ fw_type, offset_bytes, size_bytes, fw_version }`). Linux walks that table:
+
+- `psp_init_sos_priv_fws()` / `parse_psp_v2_bin_descriptor()` (`amdgpu_psp.c`
+  ~4536-4590): for each `desc`, `ucode_start_addr = sos_hdr +
+  desc->offset_bytes + sos_hdr->header.ucode_array_offset_bytes`, and the entry
+  with `fw_type == PSP_FW_TYPE_PSP_TOC` becomes
+  `psp->toc = { start_addr, size_bytes }`.
+- `psp_load_toc()` (~1050): copy those bytes into a low buffer, then
+  `psp_prep_load_toc_cmd_buf(cmd, fw_pri_mc_addr, toc_size_bytes)` ->
+  `GFX_CMD_ID_LOAD_TOC` (0x20), whose payload at +28 is
+  `{ toc_phy_addr_lo, toc_phy_addr_hi, toc_size }`.
+- The response's `resp.tmr_size` (+880) is the TMR size the PSP wants; the
+  driver then allocates exactly that (it logs `reserve 0x400000 ... for PSP TMR`).
+
+**Steps to implement**
+
+1. Put `psp_11_0_8_sos.bin` on the ESP next to `AMD_FW.BIN` (it is at
+   `/lib/firmware/amdgpu/` on the board, `.zst`; `zstd -d`). Extend
+   `amd_stage_firmware`/`tools/amd_fw_pack.py` or stage it as a second file.
+2. Parse the header: `header_size_bytes` (n) tells how many descriptors follow
+   the 32-byte common header; find `fw_type == 1` (`PSP_FW_TYPE_PSP_TOC`), read
+   `offset_bytes`/`size_bytes`.
+3. Copy the TOC into a low (below-aperture) buffer via `amd_alloc_low`, send
+   `LOAD_TOC`, read `resp.tmr_size` (+880) and log it as a marker payload.
+4. Then `LOAD_IP_FW` (`fw_type = 8`, RLC_G) - `amd_psp_load_ip_fw` already
+   exists - and finally `AUTOLOAD_RLC`.
+5. Assert `RLC_GPM_STAT[22] == 0` and `RLC_CNTL[0] == 1`; the cold-vs-working
+   table in `RESEARCH.md` is the reference for the rest.
+
+**Do not** try `LOAD_IP_FW` before `LOAD_TOC` again: that wedged the bus (marker
+`0x8b7`, then silence), while a clean rejection is available (`0xf037` plus the
+PSP status word as marker `0x8c2`).
