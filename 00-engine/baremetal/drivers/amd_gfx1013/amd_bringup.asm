@@ -53,6 +53,11 @@
 ;   %1 = BC blob pointer field, %2 = BC blob length field
 ;   %3 = psp_gfx_fw_type,        %4 = 0 whole ucode, 1 ucode minus JT, 2 JT
 %macro PSP_LOAD 4
+    push rdi
+    mov edi, 0x8d0
+    add edi, %3                       ; per-image marker: 0x8d0 + fw_type
+    call amd_boot_marker
+    pop rdi
     mov rax, [r12+%1]
     mov [amd_psp_req_ptr], rax
     mov rax, [r12+%2]

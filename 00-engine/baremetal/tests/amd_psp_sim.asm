@@ -264,6 +264,7 @@ sim_psp_engine:
     jne .load_other
     mov dword [sim_rlc_loaded], 1
 .load_other:
+    mov [sim_last_type], eax
     inc dword [sim_load_count]
     cmp dword [sim_verbose], 0
     je .respond
@@ -578,6 +579,10 @@ _start:
     jne .bad
     cmp dword [sim_load_count], 0
     je .bad
+    cmp dword [sim_load_count], 5           ; CP chain + RLC_G, like the kernel
+    jb .bad
+    cmp dword [sim_last_type], 8            ; RLC_G is loaded last
+    jne .bad
     cmp dword [sim_rlc_loaded], 1
     jne .bad
     cmp dword [sim_autoload_count], 0       ; must NOT send AUTOLOAD_RLC
@@ -636,6 +641,7 @@ sim_tmr_size:     resd 1
 sim_tmr_flags:    resd 1
 sim_tmr_sys_lo:   resd 1
 sim_load_count:   resd 1
+sim_last_type:    resd 1
 sim_toc_count:    resd 1
 sim_autoload_count: resd 1
 sim_rlc_loaded:   resd 1
