@@ -18,6 +18,7 @@ AMD Cyan Skillfish (`gfx1013`) APU found in the BC-250, targeting **bare metal**
 | `amd_rlc.asm` | RLC ucode load / start / stop / disable CG+PG / autoload-wait / CSIB |
 | `amd_vm.asm` | GPUVM context attach + TLB invalidate (`amd_vm_attach/invalidate`), CP enable (`amd_cp_enable`), CP max-context, MEC/HQD AQL block load (`amd_hqd_load`) |
 | `amd_aql.asm` | `v10_compute_mqd` builder (`amd_mqd_init`), queue setup (`amd_aql_setup`), doorbell-less submit (`amd_aql_submit`) |
+| `amd_bringup.asm` | `amd_gpu_bringup(ctx)` — wires all primitives in order, returns a stage code (0 = ok) |
 | `amd_probe.inc` | `gpu_probe` for the UEFI loader; PCI enable, CU/telemetry printout |
 | `amd_data.inc` | Console strings, included in the loader's data region |
 

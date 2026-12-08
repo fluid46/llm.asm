@@ -27,10 +27,12 @@ section .text
 %include "drivers/amd_gfx1013/amd_mmio.asm"
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
 %include "drivers/amd_gfx1013/amd_hal.asm"
+%include "drivers/amd_gfx1013/amd_fw.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
+%include "drivers/amd_gfx1013/amd_bringup.asm"
 
 global _start
 _start:
@@ -43,6 +45,7 @@ _start:
     call test_vm_attach
     call test_hqd_load
     call test_aql
+    call test_bringup
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -504,6 +507,129 @@ test_aql:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; mk_fw(rdi = blob, esi = ucode_version) - build a valid synthetic fw header
+; ---------------------------------------------------------------------------
+mk_fw:
+    push rdi
+    xor eax, eax
+    mov ecx, 0x200 / 8
+    rep stosq
+    pop rdi
+    mov dword [rdi+0x00], 0x200
+    mov dword [rdi+0x04], 44
+    mov word [rdi+0x08], 1
+    mov word [rdi+0x0a], 0
+    mov word [rdi+0x0c], 10
+    mov word [rdi+0x0e], 1
+    mov [rdi+0x10], esi
+    mov dword [rdi+0x14], 0x40
+    mov dword [rdi+0x18], 0x100
+    mov dword [rdi+0x20], 0x20
+    mov dword [rdi+0x24], 0
+    mov dword [rdi+0x28], 4
+    ret
+
+; ---------------------------------------------------------------------------
+; 2h. full bring-up orchestration (stage walk)
+; ---------------------------------------------------------------------------
+test_bringup:
+    lea rdi, [fw_pfp]
+    mov esi, 0x94
+    call mk_fw
+    lea rdi, [fw_me]
+    mov esi, 0x63
+    call mk_fw
+    lea rdi, [fw_ce]
+    mov esi, 0x25
+    call mk_fw
+    lea rdi, [fw_mec]
+    mov esi, 0x90
+    call mk_fw
+    lea rdi, [fw_rlc]
+    mov esi, 0x0d
+    call mk_fw
+
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_STAT
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_RLC_RLCS_BOOTLOAD_STATUS
+    mov dword [rbx+rax*4], 0x80000000
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    mov eax, AMD_MM_CP_PFP_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    mov eax, AMD_MM_CP_ME_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    mov eax, AMD_MM_CP_CE_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+
+    ; zero the context
+    lea rdi, [bringup_ctx]
+    xor eax, eax
+    mov ecx, BC_SIZE / 8
+    rep stosq
+    lea rax, [bringup_ctx]
+    lea rdx, [fw_pfp]
+    mov [rax+BC_PFP_PTR], rdx
+    mov qword [rax+BC_PFP_LEN], 0x200
+    lea rdx, [fw_me]
+    mov [rax+BC_ME_PTR], rdx
+    mov qword [rax+BC_ME_LEN], 0x200
+    lea rdx, [fw_ce]
+    mov [rax+BC_CE_PTR], rdx
+    mov qword [rax+BC_CE_LEN], 0x200
+    lea rdx, [fw_mec]
+    mov [rax+BC_MEC_PTR], rdx
+    mov qword [rax+BC_MEC_LEN], 0x200
+    lea rdx, [fw_rlc]
+    mov [rax+BC_RLC_PTR], rdx
+    mov qword [rax+BC_RLC_LEN], 0x200
+    lea rdx, [mqd_buf]
+    mov [rax+BC_MQD_CPU], rdx
+    mov qword [rax+BC_MQD_VA], 0x2000
+    mov qword [rax+BC_RING_VA], 0x4000
+    mov dword [rax+BC_RING_SIZE], 4096
+    mov qword [rax+BC_EOP_VA], 0x8000
+    mov qword [rax+BC_RPTR_VA], 0x9000
+    mov qword [rax+BC_PDB_VA], 0xa000
+    mov dword [rax+BC_FLAGS], 1
+    mov dword [rax+BC_MAX_CONTEXTS], 8
+
+    mov rdi, rax
+    call amd_gpu_bringup
+    test eax, eax
+    jz .ok
+    ; report the failing stage
+    lea rdi, [msg_bc]
+    call print
+    mov esi, eax
+    call print_hex2
+    lea rdi, [msg_nl2]
+    call print
+    inc dword [failures]
+    ret
+.ok:
+    ; ring published, wptr reset
+    mov eax, 0x4000
+    cmp qword [amd_aql_ring_base], rax
+    jne .bad
+    cmp dword [amd_aql_wptr], 0
+    jne .bad
+    ; MQD live and AQL enabled
+    lea rbx, [mqd_buf]
+    cmp dword [rbx+MQD_AQL_CONTROL], 1
+    jne .bad
+    ret
+.bad:
+    lea rdi, [msg_bcstate]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -649,8 +775,31 @@ print:
     syscall
     ret
 
+print_hex2:
+    lea rdi, [hx2]
+    mov eax, esi
+    shr eax, 4
+    and eax, 0xf
+    add al, '0'
+    cmp al, '9'
+    jbe .a
+    add al, 7
+.a:
+    mov [rdi], al
+    mov eax, esi
+    and eax, 0xf
+    add al, '0'
+    cmp al, '9'
+    jbe .b
+    add al, 7
+.b:
+    mov [rdi+1], al
+    jmp print
+
 section .data
 failures:     dd 0
+hx2:          db "00", 0
+msg_nl2:      db 10, 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
@@ -660,6 +809,8 @@ msg_cpen:     db "FAIL: amd_cp_enable", 10, 0
 msg_vm:       db "FAIL: amd_vm_attach", 10, 0
 msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
 msg_aql:      db "FAIL: amd_aql_*", 10, 0
+msg_bc:       db "FAIL: bringup stage=", 10, 0
+msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -692,3 +843,9 @@ walk_out:           resq 3
 jt_data:            resd 4
 hqd_block:          resd 56
 mqd_buf:            resb 2048
+bringup_ctx:        resb 144
+fw_pfp:             resb 0x200
+fw_me:              resb 0x200
+fw_ce:              resb 0x200
+fw_mec:             resb 0x200
+fw_rlc:             resb 0x200

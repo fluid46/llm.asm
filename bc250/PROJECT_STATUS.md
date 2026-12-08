@@ -63,6 +63,9 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all
   seven real BC-250 blobs via `baremetal/tests/amd_fw_parse_test.asm`
   (`pfp 0x94 / me 0x63 / ce 0x25 / mec 0x90 / rlc 0x0d / sdma 0x34`).
+- **Bring-up orchestration** `amd_bringup.asm`: `amd_gpu_bringup(ctx)` runs the
+  12 stages (40CU → RLC → autoload → PFP/CE/MEC → CP enable → GPUVM → AQL) and
+  returns a precise stage code. Walked successfully on a synthetic BAR0.
 - **AQL compute queue** `amd_aql.asm`: `v10_compute_mqd` builder (KFD values,
   offsets from `v10_structs.h`), queue setup (`amd_hqd_load` + VMID invalidate),
   doorbell-less submit via `CP_HQD_PQ_WPTR_LO`. `driver_submit_compute` is real.

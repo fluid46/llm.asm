@@ -66,6 +66,7 @@ target the `%ifndef` is true, so the NVIDIA path is byte-identical.
 | `amd_rlc.asm` | RLC ucode load/start/stop/disable-CG+PG/autoload-wait/CSIB from `gfx_v10_0_rlc_*` | ✅ sequence unit-tested |
 | `amd_vm.asm` | GPUVM context attach + engine-0 TLB invalidate; CP ME/PFP/CE enable; HQD block load | ✅ sequence unit-tested |
 | `amd_aql.asm` | `v10_compute_mqd` builder + AQL queue setup + doorbell-less submit | ✅ unit-tested |
+| `amd_bringup.asm` | `amd_gpu_bringup(ctx)` orchestration with stage codes 1..12 | ✅ walked on a synthetic BAR0 |
 | `amd_probe.inc` | `gpu_probe` for the loader; PCI enable; prints CU/temp/GRBM | ✅ |
 | `pci_ids.inc` | `gpu_pci_id_table` entry for `1002:13fe` | ✅ |
 | `amd_data.inc` | console strings (included in the image data region) | ✅ |

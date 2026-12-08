@@ -1,0 +1,230 @@
+; ============================================================================
+; drivers/amd_gfx1013/amd_bringup.asm - gfx1013 bare-metal GPU bring-up
+;
+; Wires the verified primitives into the documented order and reports a precise
+; stage code on failure (never a fabricated success):
+;
+;   1  enable 40 CU          amd_enable_all_cus            (if flag bit0)
+;   2  RLC stop + CG/PG off  amd_rlc_stop / amd_rlc_disable_cg_pg
+;   3  RLC ucode load        amd_rlc_load
+;   4  RLC start             amd_rlc_start
+;   5  await RLC autoload    amd_rlc_wait_autoload
+;   6  CP PFP ucode          amd_cp_load_pfp
+;   7  CP CE ucode           amd_cp_load_ce
+;   8  CP MEC ucode          amd_cp_load_mec1 / mec2
+;   9  CP max context        amd_cp_set_max_context
+;  10  CP enable             amd_cp_enable(1)
+;  11  GPUVM attach          amd_vm_attach
+;  12  AQL queue setup       amd_aql_setup
+;
+; ME microcode is intentionally NOT loaded here. gfx10.1 defines no
+; CP_ME_UCODE_ADDR/DATA; upstream uses the SR-IOV aliases CP_HYP_ME_UCODE_*,
+; whose non-SR-IOV mapping is unconfirmed. Loading MEC covers the compute path.
+; This is recorded as an open hardware item in bc250/TODO.md (P0-2).
+;
+; Memory model: the coherent GTT pool is identity-mapped (GPU VA == PA), so the
+; firmware/ring/MQD pointers double as GPU VAs.
+;
+; Status: unit-tested against a synthetic BAR0 with synthetic firmware headers.
+; NOT run on BC-250 silicon.
+; ============================================================================
+
+%include "drivers/amd_gfx1013/amd_regs.inc"
+
+; bring-up context (qwords unless noted)
+%define BC_PFP_PTR       0
+%define BC_PFP_LEN       8
+%define BC_ME_PTR        16
+%define BC_ME_LEN        24
+%define BC_CE_PTR        32
+%define BC_CE_LEN        40
+%define BC_MEC_PTR       48
+%define BC_MEC_LEN       56
+%define BC_RLC_PTR       64
+%define BC_RLC_LEN       72
+%define BC_MQD_CPU       80
+%define BC_MQD_VA        88
+%define BC_RING_VA       96
+%define BC_RING_SIZE     104   ; u32
+%define BC_EOP_VA        112
+%define BC_RPTR_VA       120
+%define BC_PDB_VA        128
+%define BC_FLAGS         136   ; u32, bit0 = enable 40 CU
+%define BC_MAX_CONTEXTS  140   ; u32
+%define BC_SIZE          144
+
+; parsed firmware header fields (amd_fw_parse output)
+%define FW_UCODE_VERSION 16
+%define FW_UCODE_SIZE    20
+%define FW_UCODE_OFFSET  24
+%define FW_JT_OFFSET     36
+%define FW_JT_SIZE       40
+
+; rdi = ctx -> eax = 0 ok / stage number (1..12)
+api amd_gpu_bringup
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                      ; ctx
+    sub rsp, 64                       ; [rsp+0] fw_out[44], pad
+
+    ; ---- 1: 40 CU ----
+    mov eax, [r12+BC_FLAGS]
+    test eax, 1
+    jz .s2
+    call amd_enable_all_cus
+    test eax, eax
+    jz .fail1
+.s2:
+    ; ---- 2: RLC stop + disable CG/PG ----
+    call amd_rlc_stop
+    call amd_rlc_disable_cg_pg
+
+    ; ---- 3: RLC ucode load ----
+    mov rdi, [r12+BC_RLC_PTR]
+    lea rsi, [rsp]
+    mov rdx, [r12+BC_RLC_LEN]
+    call amd_fw_parse
+    test eax, eax
+    jz .fail3
+    mov rdi, [r12+BC_RLC_PTR]
+    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov esi, [rsp+FW_UCODE_SIZE]
+    mov edx, [rsp+FW_UCODE_VERSION]
+    call amd_rlc_load
+
+    ; ---- 4: RLC start ----
+    call amd_rlc_start
+
+    ; ---- 5: await autoload ----
+    mov ecx, 100000
+    call amd_rlc_wait_autoload
+    test eax, eax
+    jz .fail5
+
+    ; ---- 6: PFP ----
+    mov rdi, [r12+BC_PFP_PTR]
+    lea rsi, [rsp]
+    mov rdx, [r12+BC_PFP_LEN]
+    call amd_fw_parse
+    test eax, eax
+    jz .fail6
+    mov rdi, [r12+BC_PFP_PTR]
+    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov rsi, rdi
+    mov edx, [rsp+FW_UCODE_VERSION]
+    mov ecx, [rsp+FW_JT_OFFSET]
+    mov r8d, [rsp+FW_JT_SIZE]
+    call amd_cp_load_pfp
+    test eax, eax
+    jz .fail6
+
+    ; ---- 7: CE ----
+    mov rdi, [r12+BC_CE_PTR]
+    lea rsi, [rsp]
+    mov rdx, [r12+BC_CE_LEN]
+    call amd_fw_parse
+    test eax, eax
+    jz .fail7
+    mov rdi, [r12+BC_CE_PTR]
+    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov rsi, rdi
+    mov edx, [rsp+FW_UCODE_VERSION]
+    mov ecx, [rsp+FW_JT_OFFSET]
+    mov r8d, [rsp+FW_JT_SIZE]
+    call amd_cp_load_ce
+    test eax, eax
+    jz .fail7
+
+    ; ---- 8: MEC (both pipes) ----
+    mov rdi, [r12+BC_MEC_PTR]
+    lea rsi, [rsp]
+    mov rdx, [r12+BC_MEC_LEN]
+    call amd_fw_parse
+    test eax, eax
+    jz .fail8
+    mov rdi, [r12+BC_MEC_PTR]
+    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov rsi, rdi
+    mov edx, [rsp+FW_UCODE_VERSION]
+    mov ecx, [rsp+FW_JT_OFFSET]
+    mov r8d, [rsp+FW_JT_SIZE]
+    call amd_cp_load_mec1
+    test eax, eax
+    jz .fail8
+    mov rdi, [r12+BC_MEC_PTR]
+    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov rsi, rdi
+    mov edx, [rsp+FW_UCODE_VERSION]
+    mov ecx, [rsp+FW_JT_OFFSET]
+    mov r8d, [rsp+FW_JT_SIZE]
+    call amd_cp_load_mec2
+    test eax, eax
+    jz .fail8
+
+    ; ---- 9: CP max context ----
+    mov edi, [r12+BC_MAX_CONTEXTS]
+    test edi, edi
+    jnz .mc
+    mov edi, 8
+.mc:
+    call amd_cp_set_max_context
+
+    ; ---- 10: CP enable ----
+    mov edi, 1
+    call amd_cp_enable
+    test eax, eax
+    jz .fail10
+
+    ; ---- 11: GPUVM attach (vmid 0) ----
+    mov rdi, [r12+BC_PDB_VA]
+    xor esi, esi
+    call amd_vm_attach
+    test eax, eax
+    jz .fail11
+
+    ; ---- 12: AQL queue ----
+    mov rdi, [r12+BC_MQD_CPU]
+    mov rsi, [r12+BC_MQD_VA]
+    mov rdx, [r12+BC_RING_VA]
+    mov ecx, [r12+BC_RING_SIZE]
+    xor r8d, r8d
+    mov r9, [r12+BC_EOP_VA]
+    mov r10, [r12+BC_RPTR_VA]
+    call amd_aql_setup
+    test eax, eax
+    jz .fail12
+    mov rax, [r12+BC_RING_VA]
+    mov [amd_aql_ring_base], rax
+    mov dword [amd_aql_wptr], 0
+    xor eax, eax
+    jmp .out
+.fail1:  mov eax, 1
+    jmp .out
+.fail3:  mov eax, 3
+    jmp .out
+.fail5:  mov eax, 5
+    jmp .out
+.fail6:  mov eax, 6
+    jmp .out
+.fail7:  mov eax, 7
+    jmp .out
+.fail8:  mov eax, 8
+    jmp .out
+.fail10: mov eax, 10
+    jmp .out
+.fail11: mov eax, 11
+    jmp .out
+.fail12: mov eax, 12
+.out:
+    add rsp, 64
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret

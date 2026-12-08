@@ -31,6 +31,9 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       `GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32/HI32` + CNTL (4 levels) and
       invalidates engine 0 (`amd_vm_invalidate`). *Remaining:* invalidate all
       engines, and call it from `driver_init_hw` once the chain is complete.
+- [~] **P0-5a Bring-up orchestration.** `amd_bringup.asm` wires all primitives in
+      order with stage codes; walked on a synthetic BAR0. *Remaining:* feed it
+      real firmware from the ESP and run it on hardware.
 - [ ] **P0-5 First executed kernel on the BC-250.** Dispatch `k_swiglu` via the
       HAL and DMA-read back a known result. This is the `M2 PASS` milestone.
 - [x] **P0-6 40 CU from the HAL.** `amd_enable_all_cus` sets
