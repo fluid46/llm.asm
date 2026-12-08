@@ -23,7 +23,7 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       copy CP_MQD_BASE_ADDR..CP_HQD_PQ_WPTR_HI + doorbell enable + wptr-poll
       control), unit-tested. *Remaining:* build the `v10_compute_mqd` (ring
       base/size/quantum/rptr/wptr, VMID, cp_hqd_active) — the MQD field layout
-      from `gfx_v10_0_mqd_init` — then wire `amd_aql_ring_base`/`amd_aql_doorbell`
+      (offset-resolved spec in `RESEARCH.md` §8) — then wire `amd_aql_ring_base`/`amd_aql_doorbell`
       and make `driver_submit_compute` real.
 - [~] **P0-4 GPUVM in the hardware.** *Done:* `amd_vm_attach` programs
       `GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32/HI32` + CNTL (4 levels) and

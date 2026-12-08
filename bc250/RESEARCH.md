@@ -95,3 +95,42 @@ use the PSP bootloader interface or the RLC autoload path (see upstream
 3. Which init path is shortest from UEFI: PSP bootloader vs RLC autoload?
 4. Is SDMA usable at all on this board without the navi12 microcode?
 5. Exact GTT aperture the loader should expose to the GGUF streamer.
+
+## 8. MQD (AQL queue) build spec — offset-resolved, ready to implement
+
+Source: `struct v10_compute_mqd` (drivers/gpu/drm/amd/include/v10_structs.h) and
+`gfx_v10_0_compute_mqd_init()` (gfx_v10_0.c). Struct is 511 dwords (2044 B).
+The HQD register window that `amd_hqd_load` copies lives at **MQD + 0x1FC** and
+spans 56 dwords to `cp_hqd_pq_wptr_hi` (+0x2D8).
+
+| field | off | value |
+|---|---|---|
+| `header` | 0x000 | `0xC0310800` |
+| `compute_pipelinestat_enable` | 0x028 | 1 |
+| `compute_static_thread_mgmt_se0..3` | 0x058..0x068 | `0xffffffff` |
+| `compute_misc_reserved` | 0x07c | 3 |
+| `cp_mqd_base_addr_lo/hi` | 0x1fc/0x200 | MQD GPU VA (`lo & ~3`, `hi = va>>32`) |
+| `cp_hqd_active` | 0x204 | 1 (enable queue) |
+| `cp_hqd_vmid` | 0x208 | 0 |
+| `cp_hqd_persistent_state` | 0x20c | `PRELOAD_SIZE = 0x53` |
+| `cp_hqd_queue_priority` | 0x214 | e.g. 0 |
+| `cp_hqd_quantum` | 0x218 | `QUANTUM_EN=1, QUANTUM_SCALE=1, QUANTUM_DURATION=1` |
+| `cp_hqd_pq_base_lo/hi` | 0x21c/0x220 | ring GPU VA `>> 8` |
+| `cp_hqd_pq_rptr` | 0x224 | 0 |
+| `cp_hqd_pq_rptr_report_addr_lo/hi` | 0x228/0x22c | rptr-GPU-VA (`lo & ~3`, `hi & 0xffff`) |
+| `cp_hqd_pq_doorbell_control` | 0x238 | `DOORBELL_EN=1, DOORBELL_OFFSET=<idx>` |
+| `cp_hqd_pq_control` | 0x240 | `QUEUE_SIZE=(order_base_2(size/4)-1), RPTR_BLOCK_SIZE=9, UNORD_DISPATCH=1, PRIV_STATE=1, KMD_QUEUE=1` |
+| `cp_hqd_dequeue_request` | 0x25c | 0 |
+| `cp_mqd_control` | 0x284 | `VMID = 0` |
+| `cp_hqd_eop_base_addr_lo/hi` | 0x290/0x294 | EOP ring `>> 8` |
+| `cp_hqd_eop_control` | 0x298 | `EOP_SIZE = order_base_2(GFX10_MEC_HPD_SIZE/4)-1` |
+| `cp_hqd_aql_control` | 0x2d0 | set `AQL_ENABLE` for an AQL queue (check sh_mask bit) |
+| `cp_hqd_pq_wptr_lo/hi` | 0x2d4/0x2d8 | 0 |
+
+Then: `amd_hqd_load(mqd + 0x1fc, queue_mask)` to push the window into the HQD,
+and invalidate the queue's VMID via `amd_vm_invalidate`.
+
+Remaining unknowns for the implementation (check on hardware): the exact
+`cp_hqd_pq_control` QUEUE_SIZE encoding for the chosen ring size, and whether
+`cp_hqd_aql_control.AQL_ENABLE` alone switches the queue to AQL dispatch (vs the
+KIQ path). `GFX10_MEC_HPD_SIZE` and `order_base_2` are in amdgpu's headers.
