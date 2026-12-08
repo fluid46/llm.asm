@@ -1,0 +1,153 @@
+; ============================================================================
+; drivers/amd_gfx1013/amd_vm.asm - gfx1013 GPUVM context attach + TLB invalidate
+;                                 and CP ME/PFP/CE enable
+;
+; Ports the register sequences from gfxhub_v2_0 / gmc_v10_0 (VM context base +
+; invalidate) and gfx_v10_0_cp_gfx_enable. All registers verified from
+; gc_10_1_0_offset.h (GCVM_*, base segment 0; CP_ME_CNTL/CP_STAT segment 0).
+;
+; The gfx10 VM context page-table base registers are per-VMID:
+;   GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32 = 0x168b + 2n
+;   GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_HI32 = 0x168c + 2n
+;   GCVM_CONTEXT<n>_CNTL                      = 0x1620 + n
+; Invalidate engine 0 (gfx): REQ 0x1643, ACK 0x1655, address range 0x1667/0x1668.
+;
+; Status: register sequences are unit-tested against a synthetic BAR0. Not yet
+; run on BC-250 silicon. Only invalidation engine 0 is done (single compute
+; engine bring-up); multi-engine invalidation is TODO.
+; ============================================================================
+
+%include "drivers/amd_gfx1013/amd_regs.inc"
+
+%define AMD_CP_ME_CNTL             (AMD_GC_BASE_DW + 0x0f56)
+%define AMD_CP_STAT                (AMD_GC_BASE_DW + 0x0f40)
+%define AMD_ME_HALT                (1 << 0x1c)
+%define AMD_PFP_HALT               (1 << 0x1a)
+%define AMD_CE_HALT                (1 << 0x18)
+
+%define AMD_GCVM_CONTEXT0_CNTL     0x1620
+%define AMD_GCVM_CONTEXT0_PT_LO32  0x168b
+%define AMD_GCVM_INVALIDATE_ENG0_REQ 0x1643
+%define AMD_GCVM_INVALIDATE_ENG0_ACK 0x1655
+%define AMD_GCVM_CONTEXT_CNTL_ENABLE (1 << 0)
+%define AMD_GCVM_CNTL_DEPTH4        (3 << 1)   ; PAGE_TABLE_DEPTH = 4 levels
+%define AMD_GCVM_INVAL_L2_PTES      (1 << 0x13)
+%define AMD_GCVM_INVAL_L2_PDE0      (1 << 0x14)
+%define AMD_GCVM_INVAL_L2_PDE1      (1 << 0x15)
+%define AMD_GCVM_INVAL_L2_PDE2      (1 << 0x16)
+%define AMD_GCVM_INVAL_L1_PTES      (1 << 0x17)
+
+; ----------------------------------------------------------------------------
+; amd_cp_enable(edi = 1 unhalt / 0 halt) -> eax = 1 ok / 0 timeout
+; CP_ME_CNTL.ME_HALT/PFP_HALT/CE_HALT, then poll CP_STAT == 0.
+; ----------------------------------------------------------------------------
+api amd_cp_enable
+    push rbx
+    push r12
+    mov r12d, edi
+    mov edi, AMD_CP_ME_CNTL
+    call amd_rreg32
+    mov ebx, eax
+    ; clear the three halt bits first
+    and ebx, 0xeaffffff              ; clear ME/PFP/CE halt bits
+    test r12d, r12d
+    jnz .write
+    or ebx, AMD_ME_HALT | AMD_PFP_HALT | AMD_CE_HALT
+.write:
+    mov esi, ebx
+    mov edi, AMD_CP_ME_CNTL
+    call amd_wreg32
+    ; poll CP_STAT == 0 (halted/idle)
+    mov ecx, 50000
+.wait:
+    mov edi, AMD_CP_STAT
+    call amd_rreg32
+    test eax, eax
+    jz .ok
+    dec ecx
+    jnz .wait
+    xor eax, eax
+    jmp .out
+.ok:
+    mov eax, 1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_vm_invalidate(esi = vmid) -> eax = 1 ok / 0 timeout
+; Sets the per-VMID invalidate request on engine 0 and waits for the ACK bit.
+; ----------------------------------------------------------------------------
+api amd_vm_invalidate
+    push rbx
+    push r12
+    push r13
+    mov r12d, esi                     ; vmid
+    mov ebx, 1
+    mov ecx, r12d
+    shl ebx, cl                       ; per-VMID request bit
+    mov r13d, ebx
+    or ebx, AMD_GCVM_INVAL_L2_PTES | AMD_GCVM_INVAL_L2_PDE0 | \
+            AMD_GCVM_INVAL_L2_PDE1 | AMD_GCVM_INVAL_L2_PDE2 | AMD_GCVM_INVAL_L1_PTES
+    mov esi, ebx
+    mov edi, AMD_GCVM_INVALIDATE_ENG0_REQ
+    call amd_wreg32
+    mov ecx, 50000
+.poll:
+    mov edi, AMD_GCVM_INVALIDATE_ENG0_ACK
+    call amd_rreg32
+    test eax, r13d
+    jnz .ok
+    dec ecx
+    jnz .poll
+    xor eax, eax
+    jmp .out
+.ok:
+    mov eax, 1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_vm_attach(rdi = page-table base GPU VA, esi = vmid) -> eax = 1 ok / 0
+; Program the VM context base + 4-level depth, then invalidate.
+; ----------------------------------------------------------------------------
+api amd_vm_attach
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi                      ; PDB VA
+    mov r12d, esi                     ; vmid
+
+    ; context <vmid> page table base lo32/hi32
+    mov eax, r12d
+    shl eax, 1
+    mov r13d, eax
+    add r13d, AMD_GCVM_CONTEXT0_PT_LO32
+    mov esi, ebx
+    and esi, 0xfffff000               ; 4 KiB aligned
+    mov edi, r13d
+    call amd_wreg32
+    mov rax, rbx
+    shr rax, 32
+    mov esi, eax
+    mov edi, r13d
+    inc edi
+    call amd_wreg32
+
+    ; context <vmid> control: enable, 4 levels, block size 9 (0)
+    mov esi, AMD_GCVM_CONTEXT_CNTL_ENABLE | AMD_GCVM_CNTL_DEPTH4
+    mov edi, r12d
+    add edi, AMD_GCVM_CONTEXT0_CNTL
+    call amd_wreg32
+
+    ; invalidate
+    mov esi, r12d
+    call amd_vm_invalidate
+    pop r13
+    pop r12
+    pop rbx
+    ret

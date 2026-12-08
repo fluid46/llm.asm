@@ -29,6 +29,7 @@ section .text
 %include "drivers/amd_gfx1013/amd_hal.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"
+%include "drivers/amd_gfx1013/amd_vm.asm"
 
 global _start
 _start:
@@ -37,6 +38,8 @@ _start:
     call test_cu_unlock
     call test_cp_pfp
     call test_rlc
+    call test_cp_enable
+    call test_vm_attach
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -261,9 +264,93 @@ test_rlc:
     mov eax, AMD_RLC_CSIB_LENGTH
     cmp dword [rbx+rax*4], 0x1234
     jne .fail
+
+    ; pre-init steps: stop RLC, disable CG/PG, set max context
+    call amd_rlc_stop
+    call amd_rlc_disable_cg_pg
+    mov edi, 8
+    call amd_cp_set_max_context
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_CNTL
+    cmp dword [rbx+rax*4], 0
+    jne .fail
+    mov eax, AMD_RLC_CGCG_CGLS_CTRL
+    cmp dword [rbx+rax*4], 0
+    jne .fail
+    mov eax, AMD_CP_MAX_CONTEXT
+    cmp dword [rbx+rax*4], 7
+    jne .fail
+    mov eax, AMD_CP_DEVICE_ID
+    cmp dword [rbx+rax*4], 1
+    jne .fail
     ret
 .fail:
     lea rdi, [msg_rlc]
+    call print
+    inc dword [failures]
+    ret
+
+
+; ---------------------------------------------------------------------------
+; 2e. CP enable/disable and GPUVM context attach + TLB invalidate
+; ---------------------------------------------------------------------------
+test_cp_enable:
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_STAT
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_CP_ME_CNTL
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov edi, 0
+    call amd_cp_enable                 ; halt
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_ME_CNTL
+    mov edx, [rbx+rax*4]
+    test edx, (1<<28)
+    jz .fail
+    mov edi, 1
+    call amd_cp_enable                 ; unhalt
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_ME_CNTL
+    mov edx, [rbx+rax*4]
+    test edx, (1<<28)
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_cpen]
+    call print
+    inc dword [failures]
+    ret
+
+test_vm_attach:
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1           ; vmid 0 ack already set
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov rdi, 0x0000abcd00001000
+    xor esi, esi                       ; vmid 0
+    call amd_vm_attach
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_CONTEXT0_PT_LO32
+    cmp dword [rbx+rax*4], 0x1000
+    jne .fail
+    mov eax, AMD_GCVM_CONTEXT0_PT_LO32+1
+    cmp dword [rbx+rax*4], 0x0000abcd
+    jne .fail
+    mov eax, AMD_GCVM_CONTEXT0_CNTL
+    cmp dword [rbx+rax*4], 0x7
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_vm]
     call print
     inc dword [failures]
     ret
@@ -420,6 +507,8 @@ msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
 msg_cp:       db "FAIL: amd_cp_load_pfp", 10, 0
 msg_rlc:      db "FAIL: amd_rlc_*", 10, 0
+msg_cpen:     db "FAIL: amd_cp_enable", 10, 0
+msg_vm:       db "FAIL: amd_vm_attach", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0

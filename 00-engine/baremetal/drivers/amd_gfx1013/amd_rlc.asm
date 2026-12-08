@@ -25,6 +25,10 @@
 %define AMD_RLC_CSIB_ADDR_LO           (AMD_GC_SEG1_DW + 0x4ca2)
 %define AMD_RLC_CSIB_LENGTH            (AMD_GC_SEG1_DW + 0x4ca4)
 %define AMD_CP_STAT                    0x0f40          ; GC segment 0
+%define AMD_RLC_CGCG_CGLS_CTRL         (AMD_GC_SEG1_DW + 0x4c49)
+%define AMD_RLC_PG_CNTL_REG            (AMD_GC_SEG1_DW + 0x4c43)
+%define AMD_CP_MAX_CONTEXT             (AMD_GC_BASE_DW + 0x1e4e)
+%define AMD_CP_DEVICE_ID               (AMD_GC_BASE_DW + 0x1deb)
 
 ; ----------------------------------------------------------------------------
 ; amd_rlc_load(rdi = rlc ucode cpu ptr, esi = ucode_size_bytes, edx = fw_version)
@@ -141,4 +145,43 @@ api amd_rlc_init_csb
     mov eax, 1
     pop r12
     pop rbx
+    ret
+; ----------------------------------------------------------------------------
+; amd_rlc_stop() -> eax = 1   (gfx_v10_0_rlc_stop: RLC_CNTL = 0)
+; ----------------------------------------------------------------------------
+api amd_rlc_stop
+    xor esi, esi
+    mov edi, AMD_RLC_CNTL
+    call amd_wreg32
+    mov eax, 1
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_rlc_disable_cg_pg() -> eax = 1
+; Disable clock gating and power gating before ucode load (rlc_resume prologue).
+; ----------------------------------------------------------------------------
+api amd_rlc_disable_cg_pg
+    xor esi, esi
+    mov edi, AMD_RLC_CGCG_CGLS_CTRL
+    call amd_wreg32
+    xor esi, esi
+    mov edi, AMD_RLC_PG_CNTL_REG
+    call amd_wreg32
+    mov eax, 1
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_cp_set_max_context(edi = max hardware contexts) -> eax = 1
+; cp_gfx_start prologue: CP_MAX_CONTEXT = n-1, CP_DEVICE_ID = 1.
+; ----------------------------------------------------------------------------
+api amd_cp_set_max_context
+    mov eax, edi
+    dec eax
+    mov esi, eax
+    mov edi, AMD_CP_MAX_CONTEXT
+    call amd_wreg32
+    mov esi, 1
+    mov edi, AMD_CP_DEVICE_ID
+    call amd_wreg32
+    mov eax, 1
     ret

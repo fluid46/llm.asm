@@ -11,7 +11,9 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       *Done:* firmware header parser (`amd_fw.asm`, verified vs real blobs) and
       CP microcode load primitive (`amd_cp.asm`, port of
       `gfx_v10_0_cp_gfx_load_*`; sequence unit-tested).
-      *Done too:* RLC ucode load/start/autoload-wait/CSIB (`amd_rlc.asm`).
+      *Done too:* RLC ucode load/start/stop/disable-CG+PG/autoload-wait/CSIB
+      (`amd_rlc.asm`); CP ME/PFP/CE enable + CP max-context (`amd_vm.asm`/
+      `amd_rlc.asm`); GPUVM context attach + engine-0 TLB invalidate (`amd_vm.asm`).
       *Remaining:* CP clear-state golden
       registers (`gfx10_cs_data`), `CP_MAX_CONTEXT`/`CP_DEVICE_ID`, ME/PFP enable,
       and MEC HQD queues (`gfx_v10_0_mqd_init`, `kgd_hqd_load`). Ground every step
@@ -20,9 +22,10 @@ Mark items complete **only when verified**. P0 blocks the product objective.
 - [ ] **P0-3 AQL queue enable + doorbell.** Set `amd_aql_ring_base`,
       `amd_aql_doorbell`, the write pointer and the queue descriptor; make
       `driver_submit_compute` real.
-- [ ] **P0-4 GPUVM in the hardware.** Attach `amd_gpuvm`-built PDBs to a VMID
-      (`mmVM_CONTEXT*_PAGE_TABLE_BASE_ADDR_*`, `VM_INVALIDATE_ENG*`), not just
-      build them in memory.
+- [~] **P0-4 GPUVM in the hardware.** *Done:* `amd_vm_attach` programs
+      `GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32/HI32` + CNTL (4 levels) and
+      invalidates engine 0 (`amd_vm_invalidate`). *Remaining:* invalidate all
+      engines, and call it from `driver_init_hw` once the chain is complete.
 - [ ] **P0-5 First executed kernel on the BC-250.** Dispatch `k_swiglu` via the
       HAL and DMA-read back a known result. This is the `M2 PASS` milestone.
 - [x] **P0-6 40 CU from the HAL.** `amd_enable_all_cus` sets

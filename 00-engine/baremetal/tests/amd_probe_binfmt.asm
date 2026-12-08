@@ -60,6 +60,8 @@ hud_wait_tot:   dq 0
 %include "drivers/amd_gfx1013/amd_mmio.asm"
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
 %include "drivers/amd_gfx1013/amd_hal.asm"
+%include "drivers/amd_gfx1013/amd_fw.asm"
+%include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
 %include "drivers/amd_gfx1013/amd_rlc.asm"
 %include "drivers/amd_gfx1013/amd_probe.inc"
