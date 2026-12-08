@@ -62,16 +62,6 @@ amd_marker_name:
 align 8, db 0
 amd_oneshot_name:
     dw __utf16__(`\AMDONESHOT`),0
-amd_bootorder_name:
-    dw __utf16__(`BootOrder`),0
-amd_global_guid:
-    dd 0x8BE4DF61
-    dw 0x93CA
-    dw 0x11D2
-    db 0xAA,0x0D,0x00,0xE0,0x98,0x03,0x2B,0x8C
-amd_bootorder_data:
-    dw 0x0004, 0x0003, 0x0001, 0x0000
-
 align 8, db 0
 amd_chain_name:
     dw __utf16__(`\LLMCHAIN`),0

@@ -7,8 +7,9 @@
 ;   1  enable 40 CU          amd_enable_all_cus            (if flag bit0)
 ;   2  RLC stop + CG/PG off  amd_rlc_stop / amd_rlc_disable_cg_pg
 ;   3  RLC ucode load        amd_rlc_load
-;   4  RLC start             amd_rlc_start
-;   5  await RLC autoload    amd_rlc_wait_autoload
+;   3b SPM VMID = 0xf        amd_rlc_spm_vmid              (rlc_resume)
+;   4  RLC start             amd_rlc_start  (sets RLC_PG_CNTL[23] first)
+;   5  RLC bootload status   amd_rlc_wait_autoload  (diagnostic, not fatal)
 ;   6  CP PFP ucode          amd_cp_load_pfp
 ;   7  CP CE ucode           amd_cp_load_ce
 ;   8  CP MEC ucode          amd_cp_load_mec1 / mec2
@@ -16,6 +17,11 @@
 ;  10  CP enable             amd_cp_enable(1)
 ;  11  GPUVM attach          amd_vm_attach
 ;  12  AQL queue setup       amd_aql_setup
+;
+; No SMU firmware exists in this environment, so RLC_PG_CNTL[23] is set before
+; the RLC is enabled (no SMU handshake); stage 5 therefore only reports what the
+; RLC bootload status says and does not fail the build-out — the DIRECT load
+; path in amdgpu does not wait for it either.
 ;
 ; ME microcode is intentionally NOT loaded here. gfx10.1 defines no
 ; CP_ME_UCODE_ADDR/DATA; upstream uses the SR-IOV aliases CP_HYP_ME_UCODE_*,
@@ -73,6 +79,10 @@ api amd_gpu_bringup
     sub rsp, 64                       ; [rsp+0] fw_out[44], pad
 
     ; ---- 1: 40 CU ----
+    push rdi
+    mov edi, 0x81
+    call amd_boot_marker
+    pop rdi
     mov eax, [r12+BC_FLAGS]
     test eax, 1
     jz .s2
@@ -81,32 +91,72 @@ api amd_gpu_bringup
     jz .fail1
 .s2:
     ; ---- 2: RLC stop + disable CG/PG ----
+    push rdi
+    mov edi, 0x82
+    call amd_boot_marker
+    pop rdi
     call amd_rlc_stop
     call amd_rlc_disable_cg_pg
 
     ; ---- 3: RLC ucode load ----
+    push rdi
+    mov edi, 0x83
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_RLC_PTR]
     lea rsi, [rsp]
     mov rdx, [r12+BC_RLC_LEN]
     call amd_fw_parse
     test eax, eax
     jz .fail3
+    push rdi
+    mov edi, 0x831
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_RLC_PTR]
     add rdi, [rsp+FW_UCODE_OFFSET]
     mov esi, [rsp+FW_UCODE_SIZE]
     mov edx, [rsp+FW_UCODE_VERSION]
     call amd_rlc_load
+    push rdi
+    mov edi, 0x832
+    call amd_boot_marker
+    pop rdi
+
+    ; ---- 3b: SPM VMID = 0xf (gfx_v10_0_update_spm_vmid_internal) ----
+    push rdi
+    mov edi, 0x833
+    call amd_boot_marker
+    pop rdi
+    mov edi, 0xf
+    call amd_rlc_spm_vmid
 
     ; ---- 4: RLC start ----
+    push rdi
+    mov edi, 0x84
+    call amd_boot_marker
+    pop rdi
     call amd_rlc_start
 
-    ; ---- 5: await autoload ----
+    ; ---- 5: RLC bootload status (diagnostic; DIRECT load does not wait) ----
+    push rdi
+    mov edi, 0x85
+    call amd_boot_marker
+    pop rdi
     mov ecx, 100000
     call amd_rlc_wait_autoload
+    mov edi, 0x852
     test eax, eax
-    jz .fail5
+    jz .bootload_done
+    mov edi, 0x851
+.bootload_done:
+    call amd_boot_marker
 
     ; ---- 6: PFP ----
+    push rdi
+    mov edi, 0x86
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_PFP_PTR]
     lea rsi, [rsp]
     mov rdx, [r12+BC_PFP_LEN]
@@ -124,6 +174,10 @@ api amd_gpu_bringup
     jz .fail6
 
     ; ---- 7: CE ----
+    push rdi
+    mov edi, 0x87
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_CE_PTR]
     lea rsi, [rsp]
     mov rdx, [r12+BC_CE_LEN]
@@ -141,6 +195,10 @@ api amd_gpu_bringup
     jz .fail7
 
     ; ---- 8: MEC (both pipes) ----
+    push rdi
+    mov edi, 0x88
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_MEC_PTR]
     lea rsi, [rsp]
     mov rdx, [r12+BC_MEC_LEN]
@@ -167,6 +225,10 @@ api amd_gpu_bringup
     jz .fail8
 
     ; ---- 9: CP max context ----
+    push rdi
+    mov edi, 0x89
+    call amd_boot_marker
+    pop rdi
     mov edi, [r12+BC_MAX_CONTEXTS]
     test edi, edi
     jnz .mc
@@ -176,6 +238,10 @@ api amd_gpu_bringup
 
     ; ---- 10: CP enable ----
     mov edi, 1
+    push rdi
+    mov edi, 0x8A
+    call amd_boot_marker
+    pop rdi
     call amd_cp_enable
     test eax, eax
     jz .fail10
@@ -240,6 +306,10 @@ api amd_gpu_bringup
     jz .fail10
 .nomap:
     ; ---- 11: GPUVM attach (vmid 0) ----
+    push rdi
+    mov edi, 0x8B
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_PDB_VA]
     xor esi, esi
     call amd_vm_attach
@@ -247,6 +317,10 @@ api amd_gpu_bringup
     jz .fail11
 
     ; ---- 12: AQL queue ----
+    push rdi
+    mov edi, 0x8C
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_MQD_CPU]
     mov rsi, [r12+BC_MQD_VA]
     mov rdx, [r12+BC_RING_VA]
@@ -265,8 +339,6 @@ api amd_gpu_bringup
 .fail1:  mov eax, 1
     jmp .out
 .fail3:  mov eax, 3
-    jmp .out
-.fail5:  mov eax, 5
     jmp .out
 .fail6:  mov eax, 6
     jmp .out

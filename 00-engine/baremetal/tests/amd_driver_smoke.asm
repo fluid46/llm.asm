@@ -34,6 +34,11 @@ section .text
 %include "drivers/amd_gfx1013/amd_aql.asm"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
 
+; Host stubs for loader-only symbols the driver calls. The ESP boot marker has no
+; meaning off-hardware; it exists so the driver's marker instrumentation links.
+amd_boot_marker:
+    ret
+
 global _start
 _start:
     call test_popcount
@@ -254,6 +259,21 @@ test_rlc:
     mov eax, AMD_RLC_CNTL
     test dword [rbx+rax*4], 1
     jz .fail
+    ; rlc_start must clear the SMU handshake first (RLC_PG_CNTL[23]) - without an
+    ; SMU firmware the RLC would spin on a handshake that can never ack.
+    mov eax, AMD_RLC_PG_CNTL_REG
+    test dword [rbx+rax*4], 0x00800000
+    jz .fail
+
+    ; SPM VMID must land in RLC_SPM_MC_CNTL[3:0] without touching the rest
+    mov eax, AMD_RLC_SPM_MC_CNTL
+    mov dword [rbx+rax*4], 0xffff0000
+    mov edi, 0xf
+    call amd_rlc_spm_vmid
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_SPM_MC_CNTL
+    cmp dword [rbx+rax*4], 0xffff000f
+    jne .fail
 
     mov ecx, 16
     call amd_rlc_wait_autoload
@@ -275,13 +295,16 @@ test_rlc:
     jne .fail
 
     ; pre-init steps: stop RLC, disable CG/PG, set max context
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_CNTL
+    mov dword [rbx+rax*4], 0xffffffff  ; other RLC_CNTL bits must survive stop
     call amd_rlc_stop
     call amd_rlc_disable_cg_pg
     mov edi, 8
     call amd_cp_set_max_context
     lea rbx, [fake_bar0]
     mov eax, AMD_RLC_CNTL
-    cmp dword [rbx+rax*4], 0
+    cmp dword [rbx+rax*4], 0xfffffffe
     jne .fail
     mov eax, AMD_RLC_CGCG_CGLS_CTRL
     cmp dword [rbx+rax*4], 0

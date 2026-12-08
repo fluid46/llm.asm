@@ -129,6 +129,8 @@ api amd_build_ctx
     mov eax, 1
     jmp .out
 .bad:
+    mov edi, 0xBB
+    call amd_boot_marker
     xor eax, eax
 .out:
     pop r13
@@ -176,18 +178,18 @@ api amd_boot_marker
     ; record
     mov dword [amd_marker_rec+0], 0x3154424d    ; 'MBT1'
     mov [amd_marker_rec+4], r12d
-    ; bytes 8-11 = first 4 bytes of fw data (magic), 12-15 = fw_len low
     mov rax, [amd_fw_ptr]
     test rax, rax
-    jz .nomagic
-    mov eax, [rax]
-    mov [amd_marker_rec+8], eax
-    jmp .magicdone
-.nomagic:
+    jz .nomagic2
+    mov ecx, [rax+0x10]
+    mov [amd_marker_rec+8], ecx
+    mov ecx, [rax+0x14]
+    mov [amd_marker_rec+12], ecx
+    jmp .magicdone2
+.nomagic2:
     mov dword [amd_marker_rec+8], 0
-.magicdone:
-    mov eax, [amd_fw_len]
-    mov [amd_marker_rec+12], eax
+    mov dword [amd_marker_rec+12], 0
+.magicdone2:
     mov qword [amd_marker_size], 16
     mov rdi, [amd_marker_handle]
     lea rsi, [amd_marker_size]
@@ -209,6 +211,29 @@ api amd_boot_marker
     pop rbx
     ret
 
+
+; ----------------------------------------------------------------------------
+; amd_watchdog_arm(edi = seconds) -> eax = 1 armed / 0 unsupported
+; EFI SetWatchdogTimer (BootServices +0x100). A wedged MMIO read stalls the CPU
+; with no software timeout possible, so the platform watchdog is the only way an
+; unattended bring-up cycle recovers by itself. 0 disarms.
+; ----------------------------------------------------------------------------
+api amd_watchdog_arm
+    mov rax, [bs]
+    mov rax, [rax+0x100]
+    test rax, rax
+    jz .unsup
+    xor esi, esi                 ; WatchdogCode 0 = reset via reset system
+    xor edx, edx                 ; DataSize
+    xor ecx, ecx                 ; WatchdogData
+    call efi_call
+    test rax, rax
+    js .unsup
+    mov eax, 1
+    ret
+.unsup:
+    xor eax, eax
+    ret
 
 ; ----------------------------------------------------------------------------
 ; amd_file_exists(rdi = UTF-16 name) -> eax = 1 exists / 0 not
@@ -237,8 +262,9 @@ api amd_file_exists
     ret
 
 ; ----------------------------------------------------------------------------
-; amd_oneshot_exit() - if \AMDONESHOT exists: restore BootOrder to Linux-first
-; and reset the machine, so a one-shot bring-up returns to Linux by itself.
+; amd_oneshot_exit() - if \AMDONESHOT exists: mark that we should reset on the
+; way out. The firmware BootOrder is never touched: the one-shot selection lives
+; in Limine (BLI LoaderEntryOneShot), which erases it when it consumes it.
 ; ----------------------------------------------------------------------------
 api amd_oneshot_armed
     lea rdi, [amd_oneshot_name]
@@ -246,22 +272,13 @@ api amd_oneshot_armed
 
 ; Restore BootOrder to Linux-first immediately (so a hang/power-cycle still
 ; lands on Linux), and mark that we should reset on the way out.
+; Restore BootOrder to Linux-first. No volume needed, so it can run at image
+; entry - before anything that can fail and wedge the machine.
 api amd_oneshot_disarm
     call amd_oneshot_armed
     test eax, eax
     jz .ret
     mov dword [amd_oneshot_pending], 1
-    mov rax, [system_table]
-    mov rax, [rax+0x58]
-    test rax, rax
-    jz .ret
-    lea rdi, [amd_bootorder_name]
-    lea rsi, [amd_global_guid]
-    mov edx, 7
-    mov ecx, 8
-    lea r8, [amd_bootorder_data]
-    mov rax, [rax+0x58]                ; SetVariable
-    call efi_call
 .ret:
     ret
 
@@ -583,6 +600,15 @@ api amd_early_init
     jz .nofw
     mov edi, 0xE6
     call amd_boot_marker
+    ; re-stage firmware AFTER marker I/O (file writes can clobber the buffer)
+    lea rdi, [amd_fw_entry]
+    lea rsi, [amd_fw_payload]
+    call amd_stage_one
+    mov rax, [amd_fw_payload]
+    mov [amd_fw_ptr], rax
+    mov rax, [amd_fw_payload+8]
+    mov [amd_fw_len], rax
+    mov rax, [amd_fw_ptr]
     mov rdi, rax
     lea rsi, [amd_bringup_ctx]
     call amd_build_ctx
@@ -615,12 +641,26 @@ api amd_early_init
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS], 8
     mov edi, 0xE8
     call amd_boot_marker
+    mov edi, 90
+    call amd_watchdog_arm
+    test eax, eax
+    jz .nowd
+    mov edi, 0xEA               ; watchdog armed
+    call amd_boot_marker
+.nowd:
     lea rdi, [amd_bringup_ctx]
     call amd_gpu_bringup
+    xor edi, edi
+    call amd_watchdog_arm       ; disarm as soon as the risky part returns
     mov edi, 0xE9
     call amd_boot_marker
     mov [amd_bringup_stage], eax
     mov dword [amd_early_done], 1
+    ; final stage code into the ESP marker as 0xF00n (0xF000 = success), so a
+    ; remote cycle reports the real failure stage and not just "reached 0xE9"
+    mov edi, eax
+    or edi, 0xF000
+    call amd_boot_marker
     ; log the resulting stage code
     movzx eax, byte [amd_dbg_ascii+0]
     mov al, [amd_bringup_stage]
@@ -642,6 +682,8 @@ api amd_early_init
     mov dword [amd_early_done], 1
     xor eax, eax
 .out:
+    xor edi, edi
+    call amd_watchdog_arm       ; never leave a watchdog armed for the TUI path
     lea rdi, [amd_chain_name]
     call amd_file_exists
     test eax, eax

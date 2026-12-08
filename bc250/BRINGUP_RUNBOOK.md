@@ -36,19 +36,34 @@ Alternatively run `\EFI\llm-asm-bc250\BOOTX64.EFI` from the UEFI shell.
 ## 2b. "Did the image even run?" — ESP boot marker
 
 Before ExitBootServices the image writes `\LLMBOOT.DAT` on the ESP (16 bytes:
-`MBT1`, then a 32-bit stage, then 0x2026). The last stage reached is the evidence:
+`MBT1`, then a 32-bit stage, then the RLC ucode version and ucode size). The last
+stage reached is the evidence. Markers go through the ESP (file I/O), never
+through the GPU, so the last record on disk survives a wedged MMIO read.
 
 | stage | meaning |
 |---|---|
 | `e0` | image reached firmware staging (i.e. it really executed) |
 | `e1` | entered `amd_early_init` (pre-exit GPU path) |
 | `e2` | found the BC-250 GPU |
+| `e6` | `AMD_FW.BIN` found and re-staged |
+| `e8` | about to enter `amd_gpu_bringup` |
+| `ea` | platform watchdog armed (90 s) for the risky window |
+| `81`..`8c` | bring-up stage entered (see §4) |
+| `8311` / `8312` | before / after `RLC_GPM_UCODE_ADDR = 0x2000` |
+| `8320`+ | RLC ucode stream progress, one marker per 1024 dwords (~6 here) |
+| `8313` / `8314` | after the last ucode dword / after the version write |
+| `851` / `852` | bootload probe says complete / not complete (diagnostic) |
+| `f000`..`f00c` | bring-up returned: `f000` = success, else the failure stage |
+| `e9` | bring-up returned and the stage was recorded |
+
+A hang at `8312` means the first ucode dword write wedged (RLC not listening);
+`84` is RLC start, `85` the bootload probe.
 
 Read it from Linux after a boot attempt:
 
 ```sh
 sudo xxd /boot/efi/LLMBOOT.DAT
-# 00000000: 4d42 5431 e200 0000 2620 0000 0000 0000   MBT1....& ......
+# 00000000: 4d42 5431 0000 f000 0d00 0000 005c 0000  MBT1.........\..
 ```
 
 No file = the image never executed (boot selection / entry problem).
@@ -77,7 +92,7 @@ bring-up is skipped, so the image still boots to the TUI (G1).
 | 0 | success | queue live; next is dispatching a kernel |
 | 1 | 40 CU unlock | register write failure (unexpected) |
 | 3 | RLC ucode parse | `AMD_FW.BIN` rlc header invalid |
-| 5 | RLC autoload wait | `CP_STAT` nonzero or `RLC_RLCS_BOOTLOAD_STATUS.BOOTLOAD_COMPLETE` never set; check firmware/ RLC start order |
+| 5 | *no longer produced* | the RLC bootload probe is diagnostic only now (`851`/`852` in the marker) |
 | 6 | PFP ucode | IC invalidate never completed, or PFP header bad |
 | 7 | CE ucode | as 6 |
 | 8 | MEC ucode | as 6; also confirm the MEC ME1/ME2 ucode registers on hardware |
@@ -98,6 +113,36 @@ sets it after `amd_gpu_bringup`).
    `CP_HQD_PQ_WPTR_LO`. Confirm `SLOT_BASED_WPTR=2` semantics on silicon.
 4. **Identity mapping.** Bring-up stage 10b maps firmware/queue memory VA==PA.
    Confirm the firmware's pool pages are reachable (no IOMMU/GART remap).
+
+## 5b. Init order: amdgpu (gfx_v10_0.c) vs the bare-metal sequence
+
+The bring-up follows `gfx_v10_0_hw_init` → `gfx_v10_0_rlc_resume` →
+`gfx_v10_0_cp_resume`, using the **`AMDGPU_FW_LOAD_DIRECT` branch** of
+`rlc_resume` — the only branch that applies with no PSP in the picture.
+
+| amdgpu (DIRECT) | here | note |
+|---|---|---|
+| `amdgpu_pm_load_smu_firmware` | **not possible** | see below |
+| `gfx_v10_0_constants_init` (GRBM_CNTL timeout, RB setup, SH_MEM_*) | skipped | not required for RLC/CP bring-up; needed before running shaders |
+| `rlc_stop` (RMW clear `RLC_ENABLE_F32`) | `amd_rlc_stop` | now a read-modify-write, not a whole-register zero |
+| `RLC_CGCG_CGLS_CTRL = 0`, `RLC_PG_CNTL = 0` | `amd_rlc_disable_cg_pg` | same |
+| `rlc_load_microcode` | `amd_rlc_load` | same register stream, now with ESP progress markers |
+| `init_csb` | **skipped** | needs the real `gfx10_cs_data` buffer contents (TODO); CSIB is left untouched, not pointed at garbage |
+| `update_spm_vmid_internal(0xf)` | `amd_rlc_spm_vmid` | new; SPM traffic can no longer fault on a live VMID |
+| `rlc_start` = `rlc_smu_handshake_cntl(false)` then `RLC_ENABLE_F32 = 1` | `amd_rlc_start` | **the missing step before this round**: `RLC_PG_CNTL[23] = 1` |
+| *(no autoload wait in DIRECT)* | diagnostic probe only | `RLC_RLCS_BOOTLOAD_STATUS` is the PSP-autoload bit; it is reported (`851`/`852`), not enforced |
+
+**Why `RLC_PG_CNTL[23]` matters here and not in Linux.** amdgpu's comment on
+`gfx_v10_0_hw_init` is explicit: "For gfx 10, rlc firmware loading relies on smu
+firmware is loaded firstly". Linux has already booted the SMU before it touches
+the RLC, so the RLC's SMU handshakes get answered. Bare metal has no SMU
+firmware, so with bit 23 clear the RLC can sit waiting for an ack that never
+arrives — a plausible explanation for a wedge at or just after RLC start.
+
+**Not the same problem as the community repos.** The MastaG/cachyos-bc250 tree
+is a kernel, and its `bc250-*` patches (40 CU, VM flush, TLB, KFD) all assume the
+VBIOS/PSP already initialized the RLC. Nothing there applies to hand-rolling the
+RLC/GPM ucode load.
 
 ## 6. Safety
 

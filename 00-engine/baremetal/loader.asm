@@ -46,6 +46,15 @@ entry:
     mov rax,[rdx+96]
     mov [bs],rax
     call serial_init
+%ifdef GPU_TARGET_GFX1013
+    ; One-shot AMD image, chainloaded by Limine (BLI LoaderEntryOneShot is
+    ; consumed by Limine, so the next boot is the normal default entry): the
+    ; firmware BootOrder is never touched. Arm the platform watchdog before the
+    ; first call that can fail, because fault paths hlt and the GPU work can
+    ; wedge an MMIO read with no software timeout possible.
+    mov edi,60
+    call amd_watchdog_arm
+%endif
     say welcome
     lea rax,[entry]
     cmp [data_page],rax
@@ -263,6 +272,10 @@ fail:
     mov eax,[m0_stage]
     call hex
     call nl
+%ifdef GPU_TARGET_GFX1013
+    ; the entry watchdog is armed: halt here and let the platform reset, which
+    ; boots Linux because BootOrder was restored at entry
+%endif
 halt:
     cli
     hlt
@@ -373,7 +386,7 @@ load_file:
     mov rcx,r14
     sub rcx,r15
     jz .done
-    mov eax,1048576
+    mov eax,65536
     cmp rcx,rax
     cmova rcx,rax
     mov [io_len],rcx
