@@ -17,7 +17,7 @@ the VRAM number is hardware-adjusted (16 GB shared on the BC-250).
 
 | # | Gate | Upstream baseline | BC-250 status |
 |---|---|---|---|
-| G5 | `set_theme(preset=cyberpunk)` | shared theme code | ⬜ later |
+| G5 | `set_theme(preset=cyberpunk)` | shared theme code | ⬜ later | (comment from administrator) can be parked, i think the 'cyberpunk theme' is ugly, eventually i will instruct the model through the TUI to make its own theme WHILST ITS RUNNING! |
 | G6 | nvtop-style GPU HUD | live temp/pstate/VRAM | 🟡 telemetry primitives exist; HUD wiring pending |
 | G7 | HTTP inference on `:8080` via e1000 | `e1000` + HTTP/SSE | ⬜ later |
 

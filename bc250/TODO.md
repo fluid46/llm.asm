@@ -11,8 +11,8 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       *Done:* firmware header parser (`amd_fw.asm`, verified vs real blobs) and
       CP microcode load primitive (`amd_cp.asm`, port of
       `gfx_v10_0_cp_gfx_load_*`; sequence unit-tested).
-      *Remaining:* RLC microcode load + start (`gfx_v10_0_rlc_load_microcode`,
-      `rlc_start`, `wait_for_rlc_autoload_complete`), CP clear-state golden
+      *Done too:* RLC ucode load/start/autoload-wait/CSIB (`amd_rlc.asm`).
+      *Remaining:* CP clear-state golden
       registers (`gfx10_cs_data`), `CP_MAX_CONTEXT`/`CP_DEVICE_ID`, ME/PFP enable,
       and MEC HQD queues (`gfx_v10_0_mqd_init`, `kgd_hqd_load`). Ground every step
       in upstream `gfx_v10_0.c`. Confirm the ME ucode register alias on hardware

@@ -28,6 +28,7 @@ section .text
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
 %include "drivers/amd_gfx1013/amd_hal.asm"
 %include "drivers/amd_gfx1013/amd_cp.asm"
+%include "drivers/amd_gfx1013/amd_rlc.asm"
 
 global _start
 _start:
@@ -35,6 +36,7 @@ _start:
     call test_cu_config
     call test_cu_unlock
     call test_cp_pfp
+    call test_rlc
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -205,6 +207,67 @@ test_cp_pfp:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 2d. RLC ucode load / start / autoload-wait / CSIB sequence
+; ---------------------------------------------------------------------------
+test_rlc:
+    lea rbx, [fake_bar0]
+    ; autoload already complete, CP idle
+    mov eax, AMD_CP_STAT
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_RLC_RLCS_BOOTLOAD_STATUS
+    mov dword [rbx+rax*4], 0x80000000
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+
+    mov dword [jt_data+0], 0xaaaabbbb
+    mov dword [jt_data+4], 0xccccdddd
+    lea rdi, [jt_data]
+    mov esi, 8                      ; 8 bytes = 2 dwords
+    mov edx, 0x0d                   ; rlc fw version
+    call amd_rlc_load
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_GPM_UCODE_ADDR
+    cmp dword [rbx+rax*4], 0x0d
+    jne .fail
+    mov eax, AMD_RLC_GPM_UCODE_DATA
+    cmp dword [rbx+rax*4], 0xccccdddd
+    jne .fail
+
+    call amd_rlc_start
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_CNTL
+    test dword [rbx+rax*4], 1
+    jz .fail
+
+    mov ecx, 16
+    call amd_rlc_wait_autoload
+    test eax, eax
+    jz .fail
+
+    mov rsi, 0x0000beef0000c000
+    mov edx, 0x1234
+    call amd_rlc_init_csb
+    lea rbx, [fake_bar0]
+    mov eax, AMD_RLC_CSIB_ADDR_HI
+    cmp dword [rbx+rax*4], 0x0000beef
+    jne .fail
+    mov eax, AMD_RLC_CSIB_ADDR_LO
+    cmp dword [rbx+rax*4], 0x0000c000
+    jne .fail
+    mov eax, AMD_RLC_CSIB_LENGTH
+    cmp dword [rbx+rax*4], 0x1234
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_rlc]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -356,6 +419,7 @@ msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
 msg_cp:       db "FAIL: amd_cp_load_pfp", 10, 0
+msg_rlc:      db "FAIL: amd_rlc_*", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
