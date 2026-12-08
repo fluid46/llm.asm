@@ -46,6 +46,7 @@ _start:
     call test_hqd_load
     call test_aql
     call test_bringup
+    call test_map_range
     call test_gpuvm
     call test_telemetry
     call test_alloc
@@ -630,6 +631,59 @@ test_bringup:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 3b. GPUVM range mapping (identity)
+; ---------------------------------------------------------------------------
+test_map_range:
+    lea rax, [gpu_arena2]
+    mov [desc2+0], rax
+    mov qword [desc2+8], 0x02000000
+    mov qword [desc2+16], 16
+    mov qword [desc2+24], 0
+    mov qword [desc2+32], 0
+    mov qword [desc2+40], 0
+    lea rdi, [desc2]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00300000
+    mov rdx, 0x00300000
+    mov ecx, 3*4096
+    xor r8d, r8d
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00300000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    cmp qword [walk_out], 0x00300000
+    jne .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00302000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    cmp qword [walk_out], 0x00302000
+    jne .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00303000
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_range]
+    call print
+    inc dword [failures]
+    ret
+
 ; ---------------------------------------------------------------------------
 test_gpuvm:
     lea rax, [gpu_arena]
@@ -811,6 +865,7 @@ msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
 msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
+msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
 msg_tele:     db "FAIL: driver_query_telemetry", 10, 0
 msg_alloc:    db "FAIL: driver_alloc", 10, 0
@@ -843,9 +898,11 @@ walk_out:           resq 3
 jt_data:            resd 4
 hqd_block:          resd 56
 mqd_buf:            resb 2048
-bringup_ctx:        resb 144
+bringup_ctx:        resb 160
 fw_pfp:             resb 0x200
 fw_me:              resb 0x200
 fw_ce:              resb 0x200
 fw_mec:             resb 0x200
 fw_rlc:             resb 0x200
+desc2:              resq 6
+gpu_arena2:         resb 16*4096

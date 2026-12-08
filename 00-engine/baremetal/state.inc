@@ -83,7 +83,7 @@ amd_cu_info:        resb 32
 amd_fw_ptr:         resq 1
 amd_fw_len:         resq 1
 amd_fw_payload:     resq 2
-amd_bringup_ctx:    resb 144
+amd_bringup_ctx:    resb 160
 amd_bringup_stage:  resd 1
 amd_enable_cus:     resd 1
 amd_gpuvm_desc:     resq 6

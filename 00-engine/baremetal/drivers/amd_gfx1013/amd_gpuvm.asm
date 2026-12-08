@@ -232,3 +232,54 @@ api amd_gpuvm_walk
     pop r12
     pop rbx
     ret
+
+; ----------------------------------------------------------------------------
+; amd_gpuvm_map_range(rdi = desc, rsi = va, rdx = pa, rcx = bytes,
+;                     r8d = aperture) -> eax = 1 ok / 0 bad
+; Maps [va, va+bytes) to [pa, pa+bytes) with 4 KiB leaves. va/pa must be page
+; aligned; bytes is rounded up to 4 KiB.
+; ----------------------------------------------------------------------------
+api amd_gpuvm_map_range
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi                      ; desc
+    mov r12, rsi                      ; va
+    mov r13, rdx                      ; pa
+    mov r14, rcx                      ; bytes
+    mov r15d, r8d                     ; aperture
+    ; page-align down va/pa, round bytes up
+    and r12, -4096
+    and r13, -4096
+    add r14, 4095
+    jc .bad
+    and r14, -4096
+.loop:
+    test r14, r14
+    jz .ok
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov ecx, 12
+    mov r8d, r15d
+    call amd_gpuvm_map
+    test eax, eax
+    jz .bad
+    add r12, 4096
+    add r13, 4096
+    sub r14, 4096
+    jmp .loop
+.ok:
+    mov eax, 1
+    jmp .out
+.bad:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret

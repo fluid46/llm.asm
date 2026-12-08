@@ -28,7 +28,9 @@ Mark items complete **only when verified**. P0 blocks the product objective.
       (doorbell-less). `driver_submit_compute` now advances the wptr and submits.
       Host-unit-tested. *Hardware-verify* the AQL wptr semantics (SLOT_BASED_WPTR)
       and that `amd_aql_ring_base` is set by the GPU bring-up.
-- [~] **P0-4 GPUVM in the hardware.** *Done:* `amd_vm_attach` programs
+- [~] **P0-4 GPUVM in the hardware.** *Done:* `amd_gpuvm_map_range` identity-maps
+      the firmware blobs and queue regions (called from bring-up stage 10b);
+      `amd_vm_attach` programs
       `GCVM_CONTEXT<n>_PAGE_TABLE_BASE_ADDR_LO32/HI32` + CNTL (4 levels) and
       invalidates engine 0 (`amd_vm_invalidate`). *Remaining:* invalidate all
       engines, and call it from `driver_init_hw` once the chain is complete.

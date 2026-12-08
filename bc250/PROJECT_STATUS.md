@@ -63,6 +63,8 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 - **Firmware header parser** `amd_fw.asm` (`amd_fw_parse`), verified against all
   seven real BC-250 blobs via `baremetal/tests/amd_fw_parse_test.asm`
   (`pfp 0x94 / me 0x63 / ce 0x25 / mec 0x90 / rlc 0x0d / sdma 0x34`).
+- **GPUVM range mapping** `amd_gpuvm_map_range`; bring-up stage 10b identity-maps
+  the firmware blobs and MQD/ring/EOP/rptr before attaching the VMID.
 - **Firmware staging in the loader** `amd_stage_firmware` (tolerant; absence does
   not abort boot) + `amd_build_ctx`; `gpu_probe` allocates the queue structures
   and calls `amd_gpu_bringup`, printing the stage code. `load_file` accepts a

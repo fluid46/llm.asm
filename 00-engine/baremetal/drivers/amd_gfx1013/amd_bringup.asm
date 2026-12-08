@@ -51,7 +51,8 @@
 %define BC_PDB_VA        128
 %define BC_FLAGS         136   ; u32, bit0 = enable 40 CU
 %define BC_MAX_CONTEXTS  140   ; u32
-%define BC_SIZE          144
+%define BC_GUVM_DESC     144   ; qword ptr to amd_gpuvm_desc (0 = skip mapping)
+%define BC_SIZE          152
 
 ; parsed firmware header fields (amd_fw_parse output)
 %define FW_UCODE_VERSION 16
@@ -179,6 +180,65 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail10
 
+    ; ---- 10b: identity-map firmware + queue memory (if a desc was supplied) ----
+    mov rdi, [r12+BC_GUVM_DESC]
+    test rdi, rdi
+    jz .nomap
+    ; firmware blobs: map identity (VA == PA == blob pointer)
+    mov r13d, 0
+.fwmap:
+    cmp r13d, 5
+    jae .qmap
+    mov eax, r13d
+    shl eax, 4                        ; ptr at id*16, len at id*16+8
+    mov rsi, [r12+rax]
+    mov rcx, [r12+rax+8]
+    test rcx, rcx
+    jz .fwnext
+    mov rdi, [r12+BC_GUVM_DESC]
+    mov rdx, rsi
+    xor r8d, r8d
+    call amd_gpuvm_map_range          ; firmware lives in system memory
+    test eax, eax
+    jz .fail10
+.fwnext:
+    inc r13d
+    jmp .fwmap
+.qmap:
+    ; MQD + ring + EOP + rptr report (identity, system aperture)
+    mov rdi, [r12+BC_GUVM_DESC]
+    mov rsi, [r12+BC_MQD_CPU]
+    mov rdx, rsi
+    mov ecx, 2048
+    mov r8d, 0
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail10
+    mov rdi, [r12+BC_GUVM_DESC]
+    mov rsi, [r12+BC_RING_VA]
+    mov rdx, rsi
+    mov ecx, [r12+BC_RING_SIZE]
+    mov r8d, 0
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail10
+    mov rdi, [r12+BC_GUVM_DESC]
+    mov rsi, [r12+BC_EOP_VA]
+    mov rdx, rsi
+    mov ecx, 2048
+    mov r8d, 0
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail10
+    mov rdi, [r12+BC_GUVM_DESC]
+    mov rsi, [r12+BC_RPTR_VA]
+    mov rdx, rsi
+    mov ecx, 4096
+    mov r8d, 0
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail10
+.nomap:
     ; ---- 11: GPUVM attach (vmid 0) ----
     mov rdi, [r12+BC_PDB_VA]
     xor esi, esi

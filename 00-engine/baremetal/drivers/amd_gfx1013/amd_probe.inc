@@ -240,6 +240,8 @@ gpu_probe:
     mov [amd_bringup_ctx+BC_RPTR_VA],rax
     mov rdi,[amd_gpuvm_desc]
     mov [amd_bringup_ctx+BC_PDB_VA],rdi
+    lea rdi,[amd_gpuvm_desc]
+    mov [amd_bringup_ctx+BC_GUVM_DESC],rdi
     mov dword [amd_bringup_ctx+BC_FLAGS],1
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS],8
     lea rdi,[amd_bringup_ctx]
