@@ -1,0 +1,200 @@
+# BC-250 board cycle plan — written 2026-12-09 (offline, board powered down)
+
+This is the operating plan for the hardware cycles that follow. It assumes the
+tree at `e49dbfb` (`bc250-gfx1013`), merged with upstream `6d37993`.
+
+Everything below marked **[V]** is measured on this board or read from the
+kernel/amdgpu source. **[H]** is host-verified only. **[?]** is unverified.
+
+---
+
+## 0. Where the port actually is
+
+| stage | what | state |
+|---|---|---|
+| 0 | PSP mailbox probe | **[V]** sOS answers (`C2PMSG_64 = 0x80000000`) |
+| 1 | 40 CU unlock | **[V]** `CC 0xfff80000 -> 0xffe00000`, `SPI 0x1f` |
+| 3 | PSP `SETUP_TMR` | **[V]** accepted; TMR `0xf41f800000`, 4 MiB, `virt_phy_addr=1` |
+| 3 | PSP `LOAD_IP_FW` ×7 | **[V]** SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME, CP_MEC1, MEC1_JT, RLC_G |
+| 3 | RLC start | **[V]** `RLC_CNTL[0]=1`, `RLC_GPM_STAT=0x00b40016` (`[22]=0`) |
+| 6–8 | CP PFP/CE/MEC ucode | **[V]** stages passed (no failure reported) |
+| 10 | CP enable | **[V]** `CP_STAT=0`, `CP_MEC_CNTL` unhalted, `GRBM_STATUS` has no CP_BUSY |
+| 10b | GPUVM identity-map | **[V]** was the failure point (`0xf014`) — cause now identified as a bug in our code, fix unconfirmed |
+| 11 | GPUVM attach | **[?]** never reached |
+| 12 | AQL queue (MQD + HQD load) | **[?]** never reached |
+| M2 | one AQL kernel + DMA readback | **[?]** not attempted |
+
+**The single most important correction from the last session:** the stage-`0x14`
+failure was *our* bug — a diagnostic marker inserted inside the map loop called
+`amd_boot_marker`, which does ESP file I/O and clobbers `rsi`/`rcx`, so the VA
+and length handed to `amd_gpuvm_map_range` were garbage. The "failing VA
+`0x187a00000`" reported by `\LLMFAIL.DAT` was therefore not trustworthy. That bug
+was introduced and then fixed in the same session.
+
+---
+
+## 1. Bugs found by this audit round (all fixed, all host-verified)
+
+| # | bug | how it showed / evidence |
+|---|---|---|
+| 1 | `amd_boot_marker` tested `rax` after `call hex`/`nl` (which clobber it) | ESP Open failures were silently ignored |
+| 2 | `rep movsd` ran with `rdi` = the marker id | firmware copy faulted; markers `0x8ec` then silence |
+| 3 | `add rsi, qword [rsp+24]` pulled `ucode_crc` (+28) into the source pointer | `LOAD_IP_FW` source `~0x76a26100_...` |
+| 4 | bring-up pool was 512 KiB but `driver_alloc` reserves a **2 MiB-aligned size** | **all four queue allocations returned 0** (MQD/ring/EOP/rptr = VA 0) |
+| 5 | `GCVM_CONTEXT0_CNTL` was `ENABLE \| (3<<1)` — invented | working GPU holds `0x007ffe01` (depth **0**, blocksize 0, retries, all protection interrupts) |
+| 6 | marker inside the map loop clobbered `rsi`/`rcx` | stage `0x14`; the cause of the misleading VA |
+| 7 | `amd_hqd_load`'s return was ignored (invalidate overwrote `eax`) | a failed queue load reported success |
+| 8 | **every MQD offset was 4 bytes low** (HQD window `0x1fc` vs `0x200`) | struct walk + register block `0x1fa9..0x1fe0` maps 1:1 onto MQD `0x200..0x2dc` |
+| 9 | AQL write pointer written as a dword offset | KFD `wptr_shift=4` for AQL: the field counts 64-byte packets |
+| 10 | `CP_HQD_ACTIVE` written as field 2 of the block | amdgpu enables the queue **last**; we activated a half-programmed descriptor |
+| 11 | stage 10b mapped system RAM with aperture 0 (VRAM) | `gmc_v10_0_get_vm_pde` only runs `vram_mc2pa()` for non-SYSTEM mappings; system pages need the S bit |
+| 12 | `.amdhsa_kernarg_size 0` on all four kernels | code reads through `s[0:1]` up to `0x1C`/`0x20` |
+
+Regression guards added so these cannot silently return:
+`test_mqd_offsets` (33 offsets + the 56-register window), `test_queue_pool`,
+`test_pfn_mask` (map+walk of a 6.2 GiB identity VA), the bisect-switch assertions
+in `test_bringup`, and simulator marker stubs that clobber `rdi/rsi/rcx/rdx/rax`
+exactly like the real one.
+
+---
+
+## 2. Open gaps, ranked by what blocks the M2 gate
+
+1. **M2 buffers are not mapped.** Stage 10b maps firmware blobs, MQD, ring, EOP
+   and rptr report — but not the kernel image, the kernarg segment or the result
+   buffer. Without those in the GPUVM page table the GPU cannot fetch the
+   descriptor or write the result.
+2. **`SH_MEM_CONFIG` / `SH_MEM_BASES` are never programmed** (grep: zero hits).
+   `gfx_v10_0_constants_init` writes both for **every** VMID before any dispatch.
+   Values **[V]**: `SH_MEM_CONFIG = 0xC00C`
+   (`ADDRESS_MODE_64=0<<0`, `ALIGNMENT_MODE_UNALIGNED=3<<2`,
+   `RETRY_MODE_ALL=0<<12`, `INITIAL_INST_PREFETCH=3<<14`) and
+   `SH_MEM_BASES = 0x60006000`. Select the VMID with `GRBM_GFX_CNTL`
+   (`0x0dc2`, `VMID` at bit 4 → the whole value is 0 for VMID 0).
+   Registers: `SH_MEM_BASES = 0x1260+0x10aa`, `SH_MEM_CONFIG = 0x1260+0x10ad`.
+3. **`AMD_AQL_GROUP_SIZE` is hardcoded to 0** in `amd_aql_dispatch`, so any
+   kernel with LDS (`k_gemv_q8_0` needs 256 B) cannot run. Needs a parameter.
+4. **CSB (clear-state buffer) is never programmed** — `RLC_CSIB_*` read 0 cold
+   and the bring-up skips `init_csb`. RLC is running without it **[V]**; unknown
+   whether queue preemption or a fault needs it.
+5. **CP_MEC2 is not loaded.** The container has no `mec2` blob (the kernel's
+   container has one). Probably unnecessary — the MEC1 pipes cover compute — but
+   unverified.
+6. **No KIQ ring.** amdgpu brings up KIQ before KCQ. On gfx10 queues are loaded
+   directly through the HQD registers, so this is *probably* fine, but it is the
+   largest structural difference from the reference.
+7. **Doorbell-less submit is unverified.** `amd_aql_setup` passes queue mask 0
+   (no CP wptr poller) and `amd_aql_submit` writes `CP_HQD_PQ_WPTR_LO` directly.
+   If the MEC ignores that, the fallback is a real doorbell in BAR2.
+
+---
+
+## 3. Definition of the M2 gate
+
+One AQL kernel dispatched from our own code, with the result read back by the CPU:
+
+- [ ] kernel image staged and **mapped** at a 4 KiB-aligned GPU VA
+- [ ] kernarg segment built (GPU VAs of the operands) and mapped
+- [ ] result buffer mapped, poisoned with a known pattern before dispatch
+- [ ] `SH_MEM_CONFIG`/`SH_MEM_BASES` programmed for VMID 0
+- [ ] AQL packet: `kernel_object = img_va + <k>.desc_off` (**[V]** the packer
+      emits real amdhsa descriptors: `k_swiglu desc=0x13c0 code=0x2500+0x94`)
+- [ ] submit, then poll the completion signal with a bounded timeout
+- [ ] read back, compare, and encode the verdict in a marker (`0x8f9` + payload)
+- [ ] dump registers afterwards so a failure is diagnosable without a screen
+
+---
+
+## 4. Cycle plan
+
+Each cycle is one deploy + one boot. **Always run with the bisect switch for the
+stage you are testing** — that is what makes a cycle informative instead of a
+wedge. The TCO watchdog resets the board ~90 s after a hang; the fallback boot is
+now the amdgpu-free entry, so recovery does not depend on amdgpu probing a
+half-initialised GPU.
+
+### Cycle A — confirm 10b + 11 (stop after 11)
+
+| | |
+|---|---|
+| ESP | `\LLMSTOP11` present; nothing else changed |
+| deploy | `BOOTX64_AMD.EFI` `34babab1…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `06850e1d…` |
+| expect | marker `0xf06b` (`0x6b` = stopped after stage 11), fast return (~30–45 s) |
+| meaning | GPUVM map of firmware + queue structures **and** `GCVM_CONTEXT0` attach both succeeded |
+
+Decision tree:
+- `0xf06b` → go to Cycle B.
+- `0xf014` → the map still fails. Read `\LLMFAIL.DAT`: if the VA is now a
+  plausible blob address, dump the descriptor state (arena CPU/GPU base, capacity,
+  next page) with a new marker and check capacity/budget; if the VA is garbage,
+  a register is still being clobbered around a marker.
+- `0xf00b` → `GCVM_INVALIDATE_ENG0_ACK` never set. Compare against the reference
+  `GCVM_INVALIDATE_ENG0_REQ/ACK` values in `amdgpu-postinit.json`.
+- wedge / TCO reset → read the marker, then use the fine markers `0x8e1/0x8e3`
+  (`amd_psp_submit`) and `0x8b*/0x8c*` to locate the exact MMIO that stalled.
+
+### Cycle B — confirm the queue load (stop after 12)
+
+| | |
+|---|---|
+| ESP | `\LLMSTOP12` present |
+| expect | marker `0xf06c` |
+| meaning | MQD built, HQD window loaded, `CP_HQD_ACTIVE` accepted, VMID invalidated |
+
+Decision tree:
+- `0xf06c` → go to Cycle C.
+- `0xf00c` → `amd_aql_setup` failed; the new `hqd_load` return check tells us it
+  was the HQD load. Dump `CP_HQD_ACTIVE`, `CP_HQD_PQ_BASE_LO/HI`,
+  `CP_HQD_PQ_CONTROL`, `CP_MEC_CNTL` and compare with the MQD fields.
+- wedge → the HQD block write stalled. The block is 56 sequential `WREG32`s in
+  segment 0; the stall would name itself via markers placed every 8 registers.
+
+### Cycle C — the M2 smoke kernel
+
+This cycle needs code that does not exist yet (stage 13). Implement offline first:
+
+1. `k_smoke` in `kernels_gfx1013.s`: read a single `u64 out_va` from kernarg,
+   write a 64-bit magic (`0x4243_3235_3040_4D32`, "BC250@M2") to it, `s_endpgm`.
+   No LDS, no other arguments — the smallest possible proof.
+2. Stage 13 in `amd_bringup.asm`, gated on a flag so it can be disabled per cycle:
+   map image + kernarg + result, program `SH_MEM_*`, dispatch, poll completion,
+   read back, marker the verdict.
+3. Host tests: packet fields, kernarg contents, the readback comparison, and the
+   timeout path.
+
+| | |
+|---|---|
+| ESP | `\LLMSTOP12` **removed**, `KERNELS.BIN` = the new pack |
+| expect | marker `0xf000` and `\LLMFAIL.DAT`-style payload = the magic read back |
+| meaning | **M2 gate met**: the GPU executed our kernel with no OS |
+
+Decision tree:
+- magic matches → M2 done; record it in `RESEARCH.md`, then move to the real
+  kernels (`k_swiglu`), then to GGUF → tokens.
+- completion signal never fires → the queue is not being consumed: check
+  `CP_HQD_PQ_RPTR` advanced (the MEC writes it), then try a real doorbell.
+- GPU hangs → the shader faulted: check `SH_MEM_*`, the PTE flags (S bit!),
+  and whether the descriptor VA was mapped.
+
+### Cycle D+ — after M2
+
+- `k_swiglu` on real tensors, then `k_gemv_q8_0` (needs the LDS size fix), then
+  the token loop and GGUF streaming.
+- Then the remaining gates in `ACCEPTANCE.md` (G2 full inference, G3 TUI, G4
+  memory budget).
+
+---
+
+## 5. Risk controls
+
+- **One change per cycle**, and the bisect switch set one stage below the change.
+- **Never deploy without the TCO armed** — it is armed at image entry and around
+  the bring-up; a wedge costs ~90 s, not a power cycle.
+- **Read the marker before anything else**; `\LLMBOOT.DAT` holds only the last
+  write, so distinct codes matter more than payloads that get overwritten.
+  `\LLMFAIL.DAT` exists precisely because the final stage marker overwrote the
+  first attempt at reporting a value.
+- **Suspect the harness before the hardware.** Six of the twelve bugs above were
+  ours, and two of them were introduced by diagnostics added in the same session.
+  Any new marker must preserve `rdi/rsi/rcx/rdx/rax`, and the simulator now
+  enforces that.

@@ -8,9 +8,18 @@ stands. Update it at every meaningful milestone and commit it.
   OS. `RLC_CNTL[0]==1` and `RLC_GPM_STAT[22]==0` (`0x00b40016`), register-for-register
   the same as the working Linux GPU. Raw dumps: `reference/rlc-up-LLMR{1,3,5}.DAT`.
   Bring-up now stops at stage `0x14` (GPUVM identity-map of the queue structures);
-  the CP enable passes.
+  the CP enable passes. That `0x14` cause was found and fixed offline: a
+  diagnostic marker inside the map loop clobbered `rsi`/`rcx`, so the mapping got
+  a garbage VA. Unconfirmed on silicon.
+- **Audit (2026-12-09, offline):** twelve defects found and fixed, including
+  every MQD offset being 4 bytes low (the HQD window starts at 0x200, not 0x1FC),
+  the AQL write pointer being written in dwords instead of 64-byte packets, the
+  queue being enabled before its register block was programmed, and all
+  system-RAM GPUVM mappings missing the SYSTEM PTE bit. See
+  `plans/2026-12-09-board-cycle-plan.md` for the full list, the open gaps and the
+  ordered cycle plan.
 - **Branch:** `bc250-gfx1013`
-- **Upstream commit:** `4329d9d`
+- **Upstream commit:** `6d37993` (merged 2026-12-09; fork `fluid46/llm.asm`)
 - **Latest commit:** see `git log -1 --oneline` on the branch
 
 **Acceptance gates:** see [`ACCEPTANCE.md`](ACCEPTANCE.md) (G1 UEFI/Ring0 boot, G2 full
