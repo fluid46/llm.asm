@@ -326,7 +326,7 @@ api amd_gpu_bringup
     call amd_reg_dump                ; state after the PSP load + RLC start
     mov eax, [r12+BC_FLAGS]
     test eax, 2
-    jz .s9
+    jz .s6                            ; NOT .s9: the MEC needs its microcode
     mov eax, 13
     jmp .out
 .s3_direct:
@@ -397,6 +397,14 @@ api amd_gpu_bringup
 .bootload_done:
     call amd_boot_marker
 
+.s6:
+    ; Stages 6-8 run in BOTH modes. With PSP loading, amdgpu skips them because
+    ; its RLC autoload moves the CP images into place; AUTOLOAD_RLC is never sent
+    ; on this board (autoload_supported = false), so the PSP only staged the
+    ; images in TMR and nothing has written the MEC's instruction RAM. Measured
+    ; consequence: the MEC register block does not answer at all - a read of
+    ; CP_HQD_* with ME1 selected hung the bus, while ME0 reads returned 0, and
+    ; the whole HQD block read back as zeros.
     ; ---- 6: PFP ----
     push rdi
     mov edi, 0x86

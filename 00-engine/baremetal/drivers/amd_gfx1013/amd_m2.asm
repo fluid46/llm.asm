@@ -318,9 +318,25 @@ api amd_m2_run
     jmp .fail
 .fail_dispatch: mov edi, M2_FAIL_DISPATCH
     jmp .fail
-.fail_timeout:  mov edi, M2_FAIL_TIMEOUT
-    jmp .fail
-.fail_magic:    mov edi, M2_FAIL_MAGIC
+.fail_timeout:
+    mov edi, M2_FAIL_TIMEOUT
+    jmp .fail_dump
+.fail_magic:
+    mov edi, M2_FAIL_MAGIC
+.fail_dump:
+    ; Record the verdict FIRST: the HQD dump below reads a per-queue register
+    ; file that does not answer when the MEC has no microcode, and a hang there
+    ; would otherwise erase the only evidence.
+    push rdi
+    mov rsi, [amd_m2_result]
+    call amd_boot_failval
+    mov rsi, [amd_m2_result]
+    mov edi, 0x8F9
+    call amd_boot_marker_val
+    pop rdi
+    call amd_m2_dump_hqd
+    xor eax, eax
+    jmp .out
 .fail:
     push rdi
     mov rsi, [amd_m2_result]
@@ -348,6 +364,31 @@ api amd_m2_smoke
     jz .out
     call amd_m2_run
 .out:
+    pop rdx
+    pop rsi
+    pop rdi
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_m2_dump_hqd() - dump the queue registers for the queue we programmed.
+; CP_HQD_* is a per-queue register file selected by GRBM_GFX_CNTL, so dumping
+; after amd_hqd_deselect() reads ME0/pipe0/queue0 instead - which is exactly the
+; mistake that made the first M2 timeout look like "the writes were dropped".
+; ----------------------------------------------------------------------------
+amd_m2_dump_hqd:
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    mov edi, 1                       ; MEC1
+    xor esi, esi                     ; pipe 0
+    xor edx, edx                     ; queue 0
+    xor ecx, ecx                     ; vmid 0
+    call amd_hqd_select
+    mov edi, 6
+    call amd_reg_dump
+    call amd_hqd_deselect
+    pop rcx
     pop rdx
     pop rsi
     pop rdi

@@ -237,6 +237,47 @@ api amd_sh_mem_init
     ret
 
 ; ----------------------------------------------------------------------------
+; amd_hqd_select(edi = meid, esi = pipe, edx = queue, ecx = vmid) -> eax = 1
+; The CP_HQD_* registers are a per-queue register file: which queue they address
+; is chosen by GRBM_GFX_CNTL (PIPEID[1:0], MEID[3:2], VMID[7:4], QUEUEID[15:8]).
+; amdgpu's kgd_hqd_load() does this first via acquire_queue() ->
+; lock_srbm(mec, pipe, queue, vmid), where mec = pipe_id/num_pipe_per_mec + 1,
+; i.e. ME 1 for the first MEC pipe. Without it every HQD write is discarded -
+; measured on the board: the whole 56-register block read back as 0 and the M2
+; gate timed out with CP_HQD_ACTIVE = 0.
+; ----------------------------------------------------------------------------
+api amd_hqd_select
+    push rbx
+    mov ebx, edi
+    and ebx, 0x3
+    shl ebx, 2                       ; MEID
+    mov eax, esi
+    and eax, 0x3
+    or ebx, eax                      ; PIPEID
+    mov eax, ecx
+    and eax, 0xf
+    shl eax, AMD_GRBM_GFX_CNTL_VMID_SHIFT
+    or ebx, eax                      ; VMID
+    mov eax, edx
+    and eax, 0xff
+    shl eax, 8
+    or ebx, eax                      ; QUEUEID
+    mov esi, ebx
+    mov edi, AMD_MM_GRBM_GFX_CNTL
+    call amd_wreg32
+    mov eax, 1
+    pop rbx
+    ret
+
+; amd_hqd_deselect() -> eax = 1   (back to ME0/pipe0/queue0/vmid0)
+api amd_hqd_deselect
+    xor esi, esi
+    mov edi, AMD_MM_GRBM_GFX_CNTL
+    call amd_wreg32
+    mov eax, 1
+    ret
+
+; ----------------------------------------------------------------------------
 ; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask, edx = doorbell_en) -> eax = 1
 ; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
 ; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) from the MQD, then enable the doorbell
@@ -255,6 +296,12 @@ api amd_hqd_load
     mov r12, rdi                     ; HQD block cpu ptr
     mov r13d, esi                    ; queue mask
     mov r14d, edx                    ; doorbell_en
+    ; select the HQD this block belongs to (MEC1, pipe 0, queue 0, vmid 0)
+    mov edi, 1
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call amd_hqd_select
     mov r15d, AMD_CP_MQD_BASE_ADDR
     xor ebx, ebx
 .copy:
@@ -290,6 +337,7 @@ api amd_hqd_load
     mov edi, (AMD_GC_BASE_DW + 0x1e24)   ; CP_PQ_WPTR_POLL_CNTL1
     call amd_wreg32
 .ok:
+    call amd_hqd_deselect
     mov eax, 1
     pop r15
     pop r14

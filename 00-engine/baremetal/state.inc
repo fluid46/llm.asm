@@ -93,7 +93,7 @@ amd_bringup_stage:  resd 1
 amd_early_done:     resd 1
 amd_fb_bar:         resq 1
 amd_psp_fence_seq:  resd 1
-amd_regdump_buf:    resb 12 + 40*8
+amd_regdump_buf:    resb 12 + 56*8
 amd_marker_payload: resq 1
 amd_low_addr:       resq 1
 amd_psp_low_base:   resq 1

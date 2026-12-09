@@ -99,6 +99,11 @@ amd_regdump_tab:
     dd 0x16600                                                    ; THM_TCON_CUR_TMP
     dd 0x16080, 0x16083, 0x16085, 0x16086, 0x16087                ; MP0 C2PMSG_64/67/69/70/71 (PSP mailbox)
     dd 0x16063, 0x16064, 0x16091                                   ; MP0 C2PMSG_35 (bootloader ready) / 36 (fw addr) / 81 (sOS sign of life)
+    ; AQL queue state: did the MEC take the packet? CP_HQD_PQ_RPTR advancing is
+    ; the only proof that a submit was seen; CP_HQD_PQ_WPTR_LO reading back what
+    ; we wrote says whether the doorbell-less submit landed at all.
+    dd 0x0320c, 0x03211, 0x03213, 0x03218, 0x0321a, 0x0323f, 0x03240
+    dd 0x0322e, 0x03230                                            ; CP_HQD_VMID, PQ_BASE, PQ_RPTR, PQ_DOORBELL_CONTROL, PQ_CONTROL, PQ_WPTR_LO/HI, EOP_BASE, EOP_CONTROL
 amd_regdump_tab_end:
 amd_regdump_n:      dd (amd_regdump_tab_end - amd_regdump_tab) / 4
 amd_regdump_name:   dw __utf16__(`\LLMR0.DAT`),0

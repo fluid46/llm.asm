@@ -74,6 +74,7 @@ _start:
     call test_map_range
     call test_vm_invalidate_ack
     call test_kern_find
+    call test_hqd_select
     call test_gpuvm_capacity
     call test_m2_prepare
     call test_sh_mem
@@ -1398,6 +1399,48 @@ test_vm_invalidate_ack:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2i5. HQD selection: CP_HQD_* are a per-queue register file selected by
+; GRBM_GFX_CNTL (PIPEID[1:0], MEID[3:2], VMID[7:4], QUEUEID[15:8]).
+; kgd_hqd_load() selects ME (pipe_id/num_pipe_per_mec)+1 = 1 for the first MEC
+; pipe before writing the block; without it every write is dropped.
+; ---------------------------------------------------------------------------
+test_hqd_select:
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    ; MEC1, pipe 0, queue 0, vmid 0 -> MEID(1)<<2 = 0x4
+    mov edi, 1
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call amd_hqd_select
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_GRBM_GFX_CNTL
+    cmp dword [rbx+rax*4], 0x4
+    jne .fail
+    ; MEC1, pipe 2, queue 5, vmid 3 -> 0x4 | 0x2 | 0x30 | 0x500 = 0x536
+    mov edi, 1
+    mov esi, 2
+    mov edx, 5
+    mov ecx, 3
+    call amd_hqd_select
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_GRBM_GFX_CNTL
+    cmp dword [rbx+rax*4], 0x536
+    jne .fail
+    ; deselect returns to ME0/pipe0/queue0/vmid0 = 0
+    call amd_hqd_deselect
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_GRBM_GFX_CNTL
+    cmp dword [rbx+rax*4], 0
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_hqdsel]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2i4. GPUVM table cost is linear in the mapped span: with 4 KiB leaves the walk
 ; allocates root + L1 + (one L2 per 1 GiB) + (one L3 per 2 MiB of span).
 ; Mapping 64 MiB inside one 1 GiB region must consume exactly 35 arena pages:
@@ -1831,19 +1874,36 @@ test_alloc:
     mov qword [m2_vram_base], 0x10000000
     mov qword [m2_vram_cur], 0x10000000
     mov qword [m2_vram_limit], 0x20000000
+    ; page granularity for every path: a small allocation must not eat 2 MiB
     mov rdi, 4096
-    xor esi, esi                          ; GTT/VRAM path -> 2 MiB aligned
+    xor esi, esi                          ; GTT path
     call driver_alloc
     cmp rax, 0x10000000
     jne .fail
-    cmp qword [m2_vram_cur], 0x10200000
+    cmp qword [m2_vram_cur], 0x10001000
     jne .fail
     mov rdi, 8192
-    mov esi, 2                            ; coherent path -> page aligned
+    mov esi, 2                            ; coherent path
     call driver_alloc
-    cmp rax, 0x10200000
+    cmp rax, 0x10001000
     jne .fail
-    cmp qword [m2_vram_cur], 0x10202000
+    cmp qword [m2_vram_cur], 0x10003000
+    jne .fail
+    ; the queue set the bring-up really makes: MQD 2 KiB, ring 4 KiB,
+    ; EOP 2 KiB, rptr 4 KiB = four pages, not four 2 MiB bumps
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    cmp qword [m2_vram_cur], 0x10007000
     jne .fail
     ret
 .fail:
@@ -1912,6 +1972,7 @@ msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
 msg_tlb:      db "FAIL: amd_vm_invalidate ACK/REQ", 10, 0
 msg_gvcap:    db "FAIL: amd_gpuvm capacity arithmetic", 10, 0
+msg_hqdsel:   db "FAIL: amd_hqd_select layout", 10, 0
 msg_kfind:    db "FAIL: amd_kern_find", 10, 0
 msg_m2prep:   db "FAIL: amd_m2_prepare", 10, 0
 str_dummy:    db "dummy", 0

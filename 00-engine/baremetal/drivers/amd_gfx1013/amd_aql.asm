@@ -237,12 +237,20 @@ api amd_aql_submit
     push r12
     mov r12d, esi
     shr r12d, 4                      ; dwords -> 64-byte AQL packets
+    ; CP_HQD_PQ_WPTR_* are per-queue registers: select MEC1/pipe0/queue0/vmid0
+    ; first or the write is discarded, the same way the HQD block write was.
+    mov edi, 1
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call amd_hqd_select
     mov esi, r12d
     mov edi, AMD_CP_HQD_PQ_WPTR_LO_REG
     call amd_wreg32
     xor esi, esi
     mov edi, AMD_CP_HQD_PQ_WPTR_HI_REG
     call amd_wreg32
+    call amd_hqd_deselect
     mov eax, 1
     pop r12
     ret

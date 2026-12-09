@@ -925,10 +925,16 @@ api amd_early_init
     mov rax, [amd_kern_ptr]
     test rax, rax
     jz .no_m2
+    ; The watchdog was disarmed above, before this block - which is why an M2
+    ; hang cost a power cycle instead of a reset. Re-arm it around the gate.
+    mov edi, 90
+    call amd_watchdog_arm
     lea rdi, [amd_gpuvm_desc]
     mov rsi, [amd_kern_ptr]
     mov rdx, [amd_kern_len]
     call amd_m2_smoke
+    xor edi, edi
+    call amd_watchdog_arm
 .no_m2:
 
     ; log the resulting stage code

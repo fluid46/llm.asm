@@ -169,16 +169,20 @@ api driver_init_hw
 ; flags bit 1 (2) = coherent CPU+GPU sysmem, identity-mapped (PA == GPU VA).
 ; ----------------------------------------------------------------------------
 api driver_alloc
+    ; Page granularity, for every path. This used to round the *size* up to
+    ; 2 MiB for the GTT path, so a 2 KiB MQD consumed 2 MiB and the four queue
+    ; structures (MQD, ring, EOP, rptr = 10 KiB total) ate an entire 8 MiB pool,
+    ; leaving nothing for the M2 buffers - measured on the board as M2 failure
+    ; code 0x01 (image allocation failed) with a clean bring-up behind it.
+    ;
+    ; Nothing needs 2 MiB alignment yet: the MQD wants 4-byte, the ring 256-byte,
+    ; the EOP ring 256-byte and the rptr report 4-byte, and 4 KiB satisfies all
+    ; of them. 2 MiB alignment returns with the 2 MiB *block* mapping path, where
+    ; it belongs to the tensor allocation, not to every bump.
     mov rax, rdi
     add rax, 4095
     jc .fail
     and rax, -4096
-    test rsi, GPU_ALLOC_CPU
-    jnz .coherent
-    add rax, 0x1fffff                   ; 2 MiB aligned GTT/VRAM bump
-    jc .fail
-    and rax, -0x200000
-.coherent:
     mov rdx, [m2_vram_cur]
     mov rcx, rdx
     add rdx, rax
