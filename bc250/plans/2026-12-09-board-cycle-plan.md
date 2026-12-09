@@ -93,15 +93,15 @@ exactly like the real one.
 
 One AQL kernel dispatched from our own code, with the result read back by the CPU:
 
-- [ ] kernel image staged and **mapped** at a 4 KiB-aligned GPU VA
-- [ ] kernarg segment built (GPU VAs of the operands) and mapped
-- [ ] result buffer mapped, poisoned with a known pattern before dispatch
-- [ ] `SH_MEM_CONFIG`/`SH_MEM_BASES` programmed for VMID 0
-- [ ] AQL packet: `kernel_object = img_va + <k>.desc_off` (**[V]** the packer
+- [x] kernel image staged and **mapped** at a 4 KiB-aligned GPU VA **[H]**
+- [x] kernarg segment built (GPU VAs of the operands) and mapped **[H]**
+- [x] result buffer mapped, poisoned with a known pattern before dispatch **[H]**
+- [x] `SH_MEM_CONFIG`/`SH_MEM_BASES` programmed for VMID 0 **[H]**, **[V]** values
+- [x] AQL packet: `kernel_object = img_va + <k>.desc_off` (**[V]** the packer
       emits real amdhsa descriptors: `k_swiglu desc=0x13c0 code=0x2500+0x94`)
-- [ ] submit, then poll the completion signal with a bounded timeout
-- [ ] read back, compare, and encode the verdict in a marker (`0x8f9` + payload)
-- [ ] dump registers afterwards so a failure is diagnosable without a screen
+- [x] submit, then poll the completion signal with a bounded timeout **[H]**
+- [x] read back, compare, and encode the verdict in a marker (`0x8f9` + payload) **[H]**
+- [ ] **on silicon** — that is cycle C
 
 ---
 
@@ -118,7 +118,7 @@ half-initialised GPU.
 | | |
 |---|---|
 | ESP | `\LLMSTOP11` present; nothing else changed |
-| deploy | `BOOTX64_AMD.EFI` `34babab1…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `06850e1d…` |
+| deploy | `BOOTX64_AMD.EFI` `214dbf0c…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `953ecdfa…` |
 | expect | marker `0xf06b` (`0x6b` = stopped after stage 11), fast return (~30–45 s) |
 | meaning | GPUVM map of firmware + queue structures **and** `GCVM_CONTEXT0` attach both succeeded |
 
@@ -151,21 +151,27 @@ Decision tree:
 
 ### Cycle C — the M2 smoke kernel
 
-This cycle needs code that does not exist yet (stage 13). Implement offline first:
+**The code for this cycle is written** (commit `af36115`), so this is a deploy
+and one boot, not a coding task:
 
-1. `k_smoke` in `kernels_gfx1013.s`: read a single `u64 out_va` from kernarg,
-   write a 64-bit magic (`0x4243_3235_3040_4D32`, "BC250@M2") to it, `s_endpgm`.
-   No LDS, no other arguments — the smallest possible proof.
-2. Stage 13 in `amd_bringup.asm`, gated on a flag so it can be disabled per cycle:
-   map image + kernarg + result, program `SH_MEM_*`, dispatch, poll completion,
-   read back, marker the verdict.
-3. Host tests: packet fields, kernarg contents, the readback comparison, and the
-   timeout path.
+1. `k_smoke` in `kernels_gfx1013.s` **[H]** — one `u64 out_va` argument, stores
+   `0x324D403035324342` ("BC250@M2"), `s_endpgm`. 9 instructions, no LDS. In the
+   packed image: `desc_off=0x1500`, `code_off=0x2b00`, `code_size=52`,
+   `kernarg_size=8`. Verified by `make verify`.
+2. `amd_m2.asm` **[H]** — the gate, behind `\LLMM2`: image into GPU memory,
+   kernarg/result/completion allocated, all four mapped with the SYSTEM
+   aperture, `SH_MEM_*` for the VMID, AQL packet with
+   `kernel_object = img_va + desc_off`, submit, **bounded** wait on the
+   completion signal, readback, verdict. Failure codes go to `\LLMFAIL.DAT`
+   (image/karg/result/completion alloc, each mapping, lookup, dispatch, timeout,
+   magic mismatch) and the value read back goes to marker `0x8f9` either way.
+3. `amd_kern_find` looks the kernel up **by name**, so a repack cannot silently
+   dispatch the wrong descriptor. Unit-tested, including the absent-name case.
 
 | | |
 |---|---|
-| ESP | `\LLMSTOP12` **removed**, `KERNELS.BIN` = the new pack |
-| expect | marker `0xf000` and `\LLMFAIL.DAT`-style payload = the magic read back |
+| ESP | `\LLMSTOP12` **removed**, `\LLMM2` **present**, `KERNELS.BIN` = the 5-kernel pack (`953ecdfa…`) |
+| expect | marker `0x8f9` with payload `0x324D403035324342`, and no `\LLMFAIL.DAT` |
 | meaning | **M2 gate met**: the GPU executed our kernel with no OS |
 
 Decision tree:
