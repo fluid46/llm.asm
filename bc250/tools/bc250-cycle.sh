@@ -26,6 +26,12 @@ MARKER=$ESP/LLMBOOT.DAT
 BLI_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 LIMINE_GUID=03884334-1756-4978-9c8c-86fb8998b4ea
 LINUX_ENTRY_PATH=CachyOS/linux-cachyos-bc250
+# Entry used as the fallback after a GPU cycle. It must NOT load amdgpu: once a
+# cycle has wedged part-way through GPU init, amdgpu's probe can hang the box on
+# the next boot (the akandr rebind-recovery logs show the same "host stops
+# answering"), which turns a recoverable wedge into a power cycle. Booting with
+# amdgpu blacklisted always comes up; reboot into the normal entry afterwards.
+LINUX_SAFE_PATH=Linux-no-amdgpu
 ENTRY_LLM=LLM-ASM-BC250
 ENTRY_NOAMD=Linux-no-amdgpu
 EFI_BIN=$ESP/EFI/LLM-ASM-BC250/BOOTX64.EFI
@@ -54,7 +60,7 @@ PY
 # still names the bare-metal entry, an unarmed reboot runs the image again.
 cmd_remember_linux() {
     need_root
-    python3 - "$LIMINE_GUID" "$LINUX_ENTRY_PATH" <<'PYVAR'
+    python3 - "$LIMINE_GUID" "${1:-$LINUX_ENTRY_PATH}" <<'PYVAR'
 import os, subprocess, sys, struct
 guid, path = sys.argv[1], sys.argv[2]
 target = f"/sys/firmware/efi/efivars/LimineLastBootedEntry-{guid}"
@@ -267,7 +273,7 @@ case "${1:-}" in
 setup)      shift; cmd_setup "$@" ;;
 arm)        shift; cmd_arm "$@" ;;
 unarm)      shift; cmd_unarm "$@" ;;
-arm-reboot) shift; cmd_arm "$@"; cmd_remember_linux; sync; systemctl reboot ;;
+arm-reboot) shift; cmd_arm "$@"; cmd_remember_linux "$LINUX_SAFE_PATH"; sync; systemctl reboot ;;
 reboot)     shift; cmd_remember_linux; sync; systemctl reboot ;;
 remember-linux) shift; cmd_remember_linux ;;
 fix-default) shift; cmd_fix_default "$@" ;;
