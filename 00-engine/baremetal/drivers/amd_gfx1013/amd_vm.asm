@@ -50,23 +50,37 @@
 ; amd_cp_enable(edi = 1 unhalt / 0 halt) -> eax = 1 ok / 0 timeout
 ; CP_ME_CNTL.ME_HALT/PFP_HALT/CE_HALT, then poll CP_STAT == 0.
 ; ----------------------------------------------------------------------------
+; amd_cp_enable(edi = 1 enable / 0 disable) -> eax = 1 ok / 0 timeout
+; Upstream gfx_v10_0_cp_resume() runs kcq_resume() first, which calls
+; gfx_v10_0_cp_compute_enable(true) -> CP_MEC_CNTL = 0 (both MEC pipes unhalted),
+; then the gfx path clears CP_ME_CNTL's ME/PFP/CE halt bits. We poll CP_STAT
+; afterwards, so the MEC must be unhalted too or CP_STAT never idles.
 api amd_cp_enable
     push rbx
     push r12
     mov r12d, edi
+    test r12d, r12d
+    jz .halt
+    xor esi, esi                     ; CP_MEC_CNTL = 0: unhalt both MEC pipes
+    mov edi, AMD_MM_CP_MEC_CNTL
+    call amd_wreg32
     mov edi, AMD_CP_ME_CNTL
     call amd_rreg32
     mov ebx, eax
-    ; clear the three halt bits first
-    and ebx, 0xeaffffff              ; clear ME/PFP/CE halt bits
-    test r12d, r12d
-    jnz .write
-    or ebx, AMD_ME_HALT | AMD_PFP_HALT | AMD_CE_HALT
-.write:
+    and ebx, 0xeaffffff               ; clear ME/PFP/CE halt bits
     mov esi, ebx
     mov edi, AMD_CP_ME_CNTL
     call amd_wreg32
-    ; poll CP_STAT == 0 (halted/idle)
+    jmp .poll
+.halt:
+    mov eax, AMD_ME_HALT | AMD_PFP_HALT | AMD_CE_HALT
+    mov edi, AMD_CP_ME_CNTL
+    call amd_rreg32
+    or eax, AMD_ME_HALT | AMD_PFP_HALT | AMD_CE_HALT
+    mov esi, eax
+    mov edi, AMD_CP_ME_CNTL
+    call amd_wreg32
+.poll:
     mov ecx, 50000
 .wait:
     mov edi, AMD_MM_CP_STAT
