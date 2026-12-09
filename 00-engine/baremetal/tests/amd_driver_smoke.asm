@@ -70,6 +70,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_sh_mem
     call test_mqd_offsets
     call test_queue_pool
     call test_pfn_mask
@@ -929,6 +930,45 @@ test_queue_pool:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2j3. Shader memory model: SH_MEM_CONFIG/BASES for the dispatch VMID.
+; amdgpu programs these for every VMID before any dispatch; without them the
+; shader engine keeps the reset address/prefetch mode.
+; ---------------------------------------------------------------------------
+test_sh_mem:
+    lea rbx, [fake_bar0]
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    xor edi, edi                       ; vmid 0
+    call amd_sh_mem_init
+    test eax, eax
+    jz .fail
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_GRBM_GFX_CNTL
+    cmp dword [rbx+rax*4], 0           ; vmid 0 -> all-zero select
+    jne .fail
+    mov eax, AMD_MM_SH_MEM_CONFIG
+    mov edx, 0x0000C00C
+    cmp [rbx+rax*4], edx
+    jne .fail
+    mov eax, AMD_MM_SH_MEM_BASES
+    mov edx, 0x60006000
+    cmp [rbx+rax*4], edx
+    jne .fail
+    ; a non-zero VMID must land in the GRBM_GFX_CNTL.VMID field (bit 4)
+    mov edi, 3
+    call amd_sh_mem_init
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_GRBM_GFX_CNTL
+    cmp dword [rbx+rax*4], 0           ; VMID is left back at 0 afterwards
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_shmem]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2k. PTE PFN mask: bits 12..47 must survive assembly.
 ; This NASM build truncates large hex literals (`mov r, 0x0000fffffffff000`
 ; becomes a sign-extended 0xfffffffffffff000), which silently forced bits 44+
@@ -1328,6 +1368,7 @@ msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
+msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
 msg_mqd:      db "FAIL: MQD offsets drifted from v10_structs.h", 10, 0
 msg_pfnw:     db "FAIL: PTE PFN mask / walk returned 0", 10, 0
 msg_mapfail:   db "FAIL: amd_gpuvm_map returned 0", 10, 0

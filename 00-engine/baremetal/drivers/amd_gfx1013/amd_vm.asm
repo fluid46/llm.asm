@@ -199,6 +199,37 @@ api amd_vm_attach
     pop rbx
     ret
 ; ----------------------------------------------------------------------------
+; amd_sh_mem_init(edi = vmid) -> eax = 1
+; Program the per-VMID shader memory model before any dispatch. amdgpu does this
+; in gfx_v10_0_constants_init (for every VMID) and again for KFD VMIDs; without
+; it the shader engine keeps the reset config, where the address mode and the
+; instruction prefetch mode are not what our kernels assume, and prefetch mode 0
+; is documented to hang certain code patterns.
+; GRBM_GFX_CNTL selects the VMID (VMID field at bit 4; 0 for VMID 0).
+; ----------------------------------------------------------------------------
+api amd_sh_mem_init
+    push rbx
+    mov ebx, edi
+    and ebx, 0xf
+    shl ebx, AMD_GRBM_GFX_CNTL_VMID_SHIFT
+    mov esi, ebx
+    mov edi, AMD_MM_GRBM_GFX_CNTL
+    call amd_wreg32
+    mov esi, AMD_SH_MEM_CONFIG_DEFAULT
+    mov edi, AMD_MM_SH_MEM_CONFIG
+    call amd_wreg32
+    mov esi, AMD_SH_MEM_BASES_DEFAULT
+    mov edi, AMD_MM_SH_MEM_BASES
+    call amd_wreg32
+    ; leave VMID 0 selected again so later register access is well defined
+    xor esi, esi
+    mov edi, AMD_MM_GRBM_GFX_CNTL
+    call amd_wreg32
+    mov eax, 1
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
 ; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask, edx = doorbell_en) -> eax = 1
 ; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
 ; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) from the MQD, then enable the doorbell

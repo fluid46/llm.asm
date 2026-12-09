@@ -66,6 +66,14 @@ default rel
 %define AMD_LOC_RLC_CNTL                      0x4c00
 %define AMD_LOC_RLC_PG_CNTL                   0x4c43
 %define AMD_LOC_RLC_GPM_STAT                  0x4e6e
+; Shader memory model (gfx_v10_0_constants_init / init_interrupt for KFD VMIDs).
+; SH_MEM_CONFIG = 0xC00C: ADDRESS_MODE_64(0), ALIGNMENT_MODE_UNALIGNED(3<<2),
+; RETRY_MODE_ALL(0<<12), INITIAL_INST_PREFETCH(3<<14). Prefetch mode 0 is not
+; supported and can hang certain code patterns (amd-gfx 2019-07 patch).
+; SH_MEM_BASES = DEFAULT_SH_MEM_BASES 0x6000 in both halves.
+%define AMD_LOC_SH_MEM_BASES                  0x10aa
+%define AMD_LOC_SH_MEM_CONFIG                 0x10ad
+%define AMD_LOC_GRBM_GFX_CNTL                 0x0dc2
 %define AMD_LOC_GB_ADDR_CONFIG                0x13de
 %define AMD_LOC_CP_MEC_CNTL                   0x0e2d
 %define AMD_LOC_CP_STAT                        0x0f40
@@ -85,7 +93,15 @@ default rel
 %define AMD_MM_RLC_CNTL                       (AMD_GC_SEG1_DW + AMD_LOC_RLC_CNTL)
 %define AMD_MM_RLC_PG_CNTL                    (AMD_GC_SEG1_DW + AMD_LOC_RLC_PG_CNTL)
 %define AMD_MM_RLC_GPM_STAT                   (AMD_GC_SEG1_DW + AMD_LOC_RLC_GPM_STAT)
+%define AMD_MM_SH_MEM_BASES                   (AMD_GC_BASE_DW + AMD_LOC_SH_MEM_BASES)
+%define AMD_MM_SH_MEM_CONFIG                  (AMD_GC_BASE_DW + AMD_LOC_SH_MEM_CONFIG)
+%define AMD_MM_GRBM_GFX_CNTL                  (AMD_GC_BASE_DW + AMD_LOC_GRBM_GFX_CNTL)
 %define AMD_MM_GB_ADDR_CONFIG                 (AMD_GC_BASE_DW + AMD_LOC_GB_ADDR_CONFIG)
+
+; Values from gfx_v10_0.c (DEFAULT_SH_MEM_CONFIG / DEFAULT_SH_MEM_BASES)
+%define AMD_SH_MEM_CONFIG_DEFAULT             0x0000C00C
+%define AMD_SH_MEM_BASES_DEFAULT              0x60006000
+%define AMD_GRBM_GFX_CNTL_VMID_SHIFT          4
 %define AMD_MM_CP_MEC_CNTL                    (AMD_GC_BASE_DW + AMD_LOC_CP_MEC_CNTL)
 %define AMD_MM_CP_STAT                         (AMD_GC_BASE_DW + AMD_LOC_CP_STAT)
 

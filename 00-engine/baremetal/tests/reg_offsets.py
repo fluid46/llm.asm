@@ -56,12 +56,28 @@ def collect(
     offsets, base_idx = load_header(header_path)
     env = {f"AMD_{n}_BASE_DW": v for n, v in
            (("GC", 0x1260), ("GC_SEG1", 0xA000), ("GC_SEG2", 0x2402C00))}
+    # driver name -> base value. The driver calls the GC segment bases
+    # AMD_GC_SEG1_DW / AMD_GC_SEG2_DW, not AMD_GC_SEG1_BASE_DW, and without these
+    # keys every segment-1 define (all RLC_*, the CP ucode ports, GRBM_GFX_INDEX)
+    # failed to evaluate and was silently skipped.
+    env.update(AMD_GC_SEG1_DW=0xA000, AMD_GC_SEG2_DW=0x2402C00)
     env.update(AMD_THM_BASE_DW=0x16600, AMD_HDP_BASE_DW=0x0F20,
                AMD_MMHUB_BASE_DW=0x1A000, AMD_OSSSYS_BASE_DW=0x10A0,
                AMD_SMUIO_BASE_DW=0x16800)
 
+    # Local GC offsets (AMD_LOC_*). Without these the expression for a define
+    # like `AMD_MM_SH_MEM_CONFIG (AMD_GC_BASE_DW + AMD_LOC_SH_MEM_CONFIG)` cannot
+    # be evaluated and the define is SKIPPED - which silently hid most of the
+    # register map from this check. Collect them first.
+    loc_re = re.compile(r"%define\s+(AMD_LOC_[A-Z0-9_]+)\s+(0x[0-9a-fA-F]+)")
+    for path in sorted(glob.glob(os.path.join(DRIVER_DIR, "*.inc")) +
+                       glob.glob(os.path.join(DRIVER_DIR, "*.asm"))):
+        for m in loc_re.finditer(open(path).read()):
+            env[m.group(1)] = int(m.group(2), 16)
+
     bad = 0
     checked = 0
+    skipped = []
     for path in sorted(glob.glob(os.path.join(DRIVER_DIR, "*.asm")) +
                        glob.glob(os.path.join(DRIVER_DIR, "*.inc"))):
         for lineno, line in enumerate(open(path), 1):
@@ -72,10 +88,14 @@ def collect(
             reg = ALIAS.get(symbol) or (
                 symbol[7:] if symbol.startswith("AMD_MM_") else symbol[4:])
             if reg not in offsets:
+                if symbol.startswith("AMD_MM_"):
+                    skipped.append(f"{symbol} ({reg} not in header)")
                 continue
             try:
                 value = eval(expr, {"__builtins__": {}}, dict(env))
-            except Exception:
+            except Exception as exc:
+                if symbol.startswith("AMD_MM_"):
+                    skipped.append(f"{symbol}: {exc}")
                 continue
             checked += 1
             expected = header_abs(reg, offsets, base_idx)
@@ -86,7 +106,9 @@ def collect(
     if bad:
         print(f"FAIL: {bad} of {checked} register defines disagree with the header")
         return 1
-    print(f"ok: {checked} register defines match the header")
+    for note in skipped:
+        print(f"  skipped: {note}")
+    print(f"ok: {checked} register defines match the header ({len(skipped)} skipped)")
     return 0
 
 
