@@ -151,6 +151,13 @@ api amd_vm_invalidate
     xor eax, eax
     jmp .out
 .ok:
+    ; Clear the ACK bits, as amdgpu does after polling. They are sticky, so
+    ; without this a second invalidate in the same bring-up (stage 11 then stage
+    ; 12) sees the previous ACK still set and "succeeds" without the hardware
+    ; ever invalidating - leaving the MEC on stale translations.
+    mov esi, r13d
+    mov edi, AMD_GCVM_INVALIDATE_ENG0_ACK
+    call amd_wreg32
     mov eax, 1
 .out:
     pop r13

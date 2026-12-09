@@ -72,6 +72,7 @@ _start:
     call test_bringup
     call test_bringup_mapped
     call test_map_range
+    call test_vm_invalidate_ack
     call test_kern_find
     call test_m2_prepare
     call test_sh_mem
@@ -1353,6 +1354,49 @@ strcopy:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2i3. TLB invalidate must CLEAR the sticky ACK, or the second invalidate in a
+; bring-up short-circuits and the MEC keeps stale translations.
+; ---------------------------------------------------------------------------
+test_vm_invalidate_ack:
+    lea rbx, [fake_bar0]
+    ; ACK is sticky: start with every bit set to prove the code overwrites it
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 0xffffffff
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    xor esi, esi                       ; vmid 0
+    call amd_vm_invalidate
+    test eax, eax
+    jz .fail
+    ; The clear-write must put EXACTLY the vmid mask in ACK. A flat memory model
+    ; cannot show write-1-to-clear, but it does show that the stale 0xffffffff
+    ; was replaced by the mask, i.e. the clear happened with the right value.
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    cmp dword [rbx+rax*4], 1
+    jne .fail
+    ; the request must carry the flush-type bits and the per-VMID bit
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_REQ
+    mov edx, [rbx+rax*4]
+    test edx, AMD_GCVM_INVAL_L2_PTES
+    jz .fail
+    test edx, 1                        ; vmid 0
+    jz .fail
+    ; with ACK at 0 the poll must time out rather than claim success
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 0
+    xor esi, esi
+    call amd_vm_invalidate
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_tlb]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2j3. Shader memory model: SH_MEM_CONFIG/BASES for the dispatch VMID.
 ; amdgpu programs these for every VMID before any dispatch; without them the
 ; shader engine keeps the reset address/prefetch mode.
@@ -1806,6 +1850,7 @@ msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
+msg_tlb:      db "FAIL: amd_vm_invalidate ACK/REQ", 10, 0
 msg_kfind:    db "FAIL: amd_kern_find", 10, 0
 msg_m2prep:   db "FAIL: amd_m2_prepare", 10, 0
 str_dummy:    db "dummy", 0
