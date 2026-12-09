@@ -532,7 +532,8 @@ test_vm_attach:
     jz .fail
     lea rbx, [fake_bar0]
     mov eax, AMD_GCVM_CONTEXT0_PT_LO32
-    cmp dword [rbx+rax*4], 0x1000
+    ; base | VALID: the working GPU reads 0x6fe00001 for context 0
+    cmp dword [rbx+rax*4], 0x1001
     jne .fail
     mov eax, AMD_GCVM_CONTEXT0_PT_LO32+1
     cmp dword [rbx+rax*4], 0x0000abcd
@@ -1510,9 +1511,15 @@ test_sh_mem:
     mov edx, 0x0000C00C
     cmp [rbx+rax*4], edx
     jne .fail
+    ; SH_MEM_BASES must be LEFT ALONE: amdgpu only programs it for vmid != 0 and
+    ; derives it per-VM (live: vmid 0 = 0, vmid 1 = 0x20001000).
     mov eax, AMD_MM_SH_MEM_BASES
-    mov edx, 0x60006000
-    cmp [rbx+rax*4], edx
+    mov dword [rbx+rax*4], 0xdead
+    xor edi, edi
+    call amd_sh_mem_init
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_SH_MEM_BASES
+    cmp dword [rbx+rax*4], 0xdead
     jne .fail
     ; a non-zero VMID must land in the GRBM_GFX_CNTL.VMID field (bit 4)
     mov edi, 3

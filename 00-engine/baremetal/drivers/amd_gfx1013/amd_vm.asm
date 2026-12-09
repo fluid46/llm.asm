@@ -181,8 +181,13 @@ api amd_vm_attach
     shl eax, 1
     mov r13d, eax
     add r13d, AMD_GCVM_CONTEXT0_PT_LO32
+    ; The reference value for GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_LO32 on the
+    ; working GPU is 0x6fe00001: the base with bit 0 set, i.e. the PTE VALID bit
+    ; (AMDGPU_PTE_VALID). Writing the bare page-aligned address leaves the
+    ; context without it. Read live with umr, see bc250/emulation/.
     mov esi, ebx
     and esi, 0xfffff000               ; 4 KiB aligned
+    or esi, 1                         ; VALID
     mov edi, r13d
     call amd_wreg32
     mov rax, rbx
@@ -225,9 +230,11 @@ api amd_sh_mem_init
     mov esi, AMD_SH_MEM_CONFIG_DEFAULT
     mov edi, AMD_MM_SH_MEM_CONFIG
     call amd_wreg32
-    mov esi, AMD_SH_MEM_BASES_DEFAULT
-    mov edi, AMD_MM_SH_MEM_BASES
-    call amd_wreg32
+    ; SH_MEM_BASES is deliberately NOT written. gfx_v10_0_constants_init only
+    ; programs it for vmid != 0, deriving it from the GMC apertures
+    ; (private_aperture_start >> 48), and the live reads agree: vmid 0 = 0x0,
+    ; vmid 1 = 0x20001000, so a fixed 0x60006000 is simply not the reference.
+    ; A fixed value also cannot be right for more than one VM.
     ; leave VMID 0 selected again so later register access is well defined
     xor esi, esi
     mov edi, AMD_MM_GRBM_GFX_CNTL

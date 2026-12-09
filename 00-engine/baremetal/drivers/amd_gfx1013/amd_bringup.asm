@@ -346,7 +346,13 @@ api amd_gpu_bringup
     call amd_boot_marker
     pop rdi
     mov rdi, [r12+BC_RLC_PTR]
-    add rdi, [rsp+FW_UCODE_OFFSET]
+    ; ucode_offset is a DWORD at +24 and ucode_crc is at +28, so a 64-bit read
+    ; here pulls the CRC into the pointer's high half - the same bug fixed in
+    ; amd_psp_load_cur. It was latent because PSP mode skipped stages 6-8; the
+    ; simulator caught it the moment they started running, before it could
+    ; stream garbage into the CP ucode port on hardware.
+    mov eax, [rsp+FW_UCODE_OFFSET]
+    add rdi, rax
     mov esi, [rsp+FW_UCODE_SIZE]
     mov edx, [rsp+FW_UCODE_VERSION]
     call amd_rlc_load
@@ -417,7 +423,8 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail6
     mov rdi, [r12+BC_PFP_PTR]
-    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov eax, [rsp+FW_UCODE_OFFSET]
+    add rdi, rax
     mov rsi, rdi
     mov edx, [rsp+FW_UCODE_VERSION]
     mov ecx, [rsp+FW_JT_OFFSET]
@@ -438,7 +445,8 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail7
     mov rdi, [r12+BC_CE_PTR]
-    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov eax, [rsp+FW_UCODE_OFFSET]
+    add rdi, rax
     mov rsi, rdi
     mov edx, [rsp+FW_UCODE_VERSION]
     mov ecx, [rsp+FW_JT_OFFSET]
@@ -459,7 +467,8 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail8
     mov rdi, [r12+BC_MEC_PTR]
-    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov eax, [rsp+FW_UCODE_OFFSET]
+    add rdi, rax
     mov rsi, rdi
     mov edx, [rsp+FW_UCODE_VERSION]
     mov ecx, [rsp+FW_JT_OFFSET]
@@ -468,7 +477,8 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail8
     mov rdi, [r12+BC_MEC_PTR]
-    add rdi, [rsp+FW_UCODE_OFFSET]
+    mov eax, [rsp+FW_UCODE_OFFSET]
+    add rdi, rax
     mov rsi, rdi
     mov edx, [rsp+FW_UCODE_VERSION]
     mov ecx, [rsp+FW_JT_OFFSET]
