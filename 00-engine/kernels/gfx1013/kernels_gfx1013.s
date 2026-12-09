@@ -20,6 +20,10 @@
 ;     strided scans stay correct; out-of-range reads are clamped and masked.
 ;
 ; ABI: s[0:1] kernarg ptr, s2 workgroup_id_x, v0 workitem_id_x, wave64.
+;       Each .amdhsa_kernarg_size below matches that kernel's argument list
+;       (it was 0, which is wrong metadata: the code reads up to 0x1C/0x20
+;       through s[0:1] even though dispatch is driven by the AQL packet's
+;       kernarg_address).
 ; ============================================================================
 
 	.amdgcn_target "amdgcn-amd-amdhsa--gfx1013"
@@ -266,7 +270,7 @@ k_gemv_q8_0:
 	.amdhsa_kernel k_swiglu
 		.amdhsa_group_segment_fixed_size 0
 		.amdhsa_private_segment_fixed_size 0
-		.amdhsa_kernarg_size 0
+		.amdhsa_kernarg_size 0x1C
 		.amdhsa_user_sgpr_count 2
 		.amdhsa_user_sgpr_private_segment_buffer 0
 		.amdhsa_user_sgpr_dispatch_ptr 0
@@ -287,7 +291,7 @@ k_gemv_q8_0:
 	.amdhsa_kernel k_argmax_p1
 		.amdhsa_group_segment_fixed_size 0
 		.amdhsa_private_segment_fixed_size 0
-		.amdhsa_kernarg_size 0
+		.amdhsa_kernarg_size 0x1C
 		.amdhsa_user_sgpr_count 2
 		.amdhsa_user_sgpr_private_segment_buffer 0
 		.amdhsa_user_sgpr_dispatch_ptr 0
@@ -308,7 +312,7 @@ k_gemv_q8_0:
 	.amdhsa_kernel k_gemv_q8_0
 		.amdhsa_group_segment_fixed_size 256
 		.amdhsa_private_segment_fixed_size 0
-		.amdhsa_kernarg_size 0
+		.amdhsa_kernarg_size 0x20
 		.amdhsa_user_sgpr_count 2
 		.amdhsa_user_sgpr_private_segment_buffer 0
 		.amdhsa_user_sgpr_dispatch_ptr 0
@@ -329,7 +333,7 @@ k_gemv_q8_0:
 	.amdhsa_kernel k_argmax_p2
 		.amdhsa_group_segment_fixed_size 0
 		.amdhsa_private_segment_fixed_size 0
-		.amdhsa_kernarg_size 0
+		.amdhsa_kernarg_size 0x1C
 		.amdhsa_user_sgpr_count 2
 		.amdhsa_user_sgpr_private_segment_buffer 0
 		.amdhsa_user_sgpr_dispatch_ptr 0
