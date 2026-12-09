@@ -48,6 +48,9 @@ was introduced and then fixed in the same session.
 | 9 | AQL write pointer written as a dword offset | KFD `wptr_shift=4` for AQL: the field counts 64-byte packets |
 | 10 | `CP_HQD_ACTIVE` written as field 2 of the block | amdgpu enables the queue **last**; we activated a half-programmed descriptor |
 | 11 | stage 10b mapped system RAM with aperture 0 (VRAM) | `gmc_v10_0_get_vm_pde` only runs `vram_mc2pa()` for non-SYSTEM mappings; system pages need the S bit |
+| 13 | `amd_gpuvm_map` rejected **identical** remaps | two firmware ranges sharing a 4 KiB page failed the whole bring-up; reproduced the board's `0x14` on the host. Conflicts still rejected |
+| 14 | TLB invalidate never cleared the sticky ACK | the 2nd invalidate in a bring-up (stage 11 then 12) short-circuited and left the MEC on stale translations |
+| 15 | MTYPE encoded at bit 57 (gfx9 VG10) instead of bit 48 (gfx10 NV10) | every PTE was `MTYPE_NC` instead of `CC`, and `2<<57` also set bit 58 = `NOALLOC` |
 | 12 | `.amdhsa_kernarg_size 0` on all four kernels | code reads through `s[0:1]` up to `0x1C`/`0x20` |
 
 Regression guards added so these cannot silently return:
@@ -118,7 +121,7 @@ half-initialised GPU.
 | | |
 |---|---|
 | ESP | `\LLMSTOP11` present; nothing else changed |
-| deploy | `BOOTX64_AMD.EFI` `b40d6923…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `953ecdfa…` |
+| deploy | `BOOTX64_AMD.EFI` `473e470a…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `953ecdfa…` |
 | expect | marker `0xf06b` (`0x6b` = stopped after stage 11), fast return (~30–45 s) |
 | meaning | GPUVM map of firmware + queue structures **and** `GCVM_CONTEXT0` attach both succeeded |
 
