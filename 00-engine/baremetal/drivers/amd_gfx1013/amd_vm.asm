@@ -336,6 +336,10 @@ api amd_hqd_load
 .doorbell:
     ; "Activate doorbell logic before triggering WPTR poll." Unconditional in
     ; amdgpu; the live reference queue also has DOORBELL_EN set.
+    push rdi
+    mov edi, 0x8E7                   ; marker: about to enable doorbell logic
+    call amd_boot_marker
+    pop rdi
     mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     call amd_rreg32
     or eax, AMD_HQD_DOORBELL_EN
@@ -347,6 +351,10 @@ api amd_hqd_load
     ; rides along in the MQD block copy.
     test r13d, r13d
     jz .eopfetch
+    push rdi
+    mov edi, 0x8E8                   ; marker: about to arm the wptr poller
+    call amd_boot_marker
+    pop rdi
     mov esi, r13d
     mov edi, AMD_CP_PQ_WPTR_POLL_CNTL1
     call amd_wreg32
@@ -355,12 +363,20 @@ api amd_hqd_load
     ; strobed. CP_HQD_EOP_RPTR.INIT_FETCHER is bit 31.
     ; Set the bit in the MQD's own eop_rptr rather than clobbering it:
     ; REG_SET_FIELD(m->cp_hqd_eop_rptr, CP_HQD_EOP_RPTR, INIT_FETCHER, 1).
+    push rdi
+    mov edi, 0x8E9                   ; marker: about to start the EOP fetcher
+    call amd_boot_marker
+    pop rdi
     mov esi, [r12 + AMD_HQD_EOP_RPTR_IDX*4]
     or esi, AMD_HQD_EOP_INIT_FETCHER
     mov edi, AMD_CP_HQD_EOP_RPTR
     call amd_wreg32
 .activate:
     ; "Enable the queue" - last, as in amdgpu
+    push rdi
+    mov edi, 0x8EA                   ; marker: about to enable the queue
+    call amd_boot_marker
+    pop rdi
     mov esi, [r12 + AMD_HQD_ACTIVE_IDX*4]
     mov edi, AMD_CP_HQD_ACTIVE
     call amd_wreg32
