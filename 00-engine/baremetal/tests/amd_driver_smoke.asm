@@ -74,6 +74,7 @@ _start:
     call test_map_range
     call test_vm_invalidate_ack
     call test_kern_find
+    call test_gpuvm_capacity
     call test_m2_prepare
     call test_sh_mem
     call test_mqd_offsets
@@ -1397,6 +1398,55 @@ test_vm_invalidate_ack:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2i4. GPUVM table cost is linear in the mapped span: with 4 KiB leaves the walk
+; allocates root + L1 + (one L2 per 1 GiB) + (one L3 per 2 MiB of span).
+; Mapping 64 MiB inside one 1 GiB region must consume exactly 35 arena pages:
+;   root 1 + L1 1 + L2 1 + L3 32 = 35
+; This pins the arithmetic behind the memory-budget plan: the whole 16 GiB costs
+; 1 + 1 + 16 + 8192 = 8210 pages = 32.05 MiB of page tables (~2 ms per GiB to
+; populate), so an arena sized from the memory map is what limits us - not the
+; page-table format.
+; ---------------------------------------------------------------------------
+test_gpuvm_capacity:
+    lea rax, [cap_arena]
+    mov [m2_desc+0], rax
+    mov [m2_desc+8], rax
+    mov qword [m2_desc+16], 64
+    mov qword [m2_desc+24], 0
+    lea rdi, [m2_desc]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+    ; 64 MiB identity = root + L1 + L2 + 32 L3 = 35 pages (capacity 64)
+    lea rdi, [m2_desc]
+    mov rsi, 0x8000000                ; 128 MiB VA start
+    mov rdx, 0x8000000
+    mov ecx, 0x4000000                ; 64 MiB
+    mov r8d, 1
+    call amd_gpuvm_map_range
+    test eax, eax
+    jz .fail
+    lea rax, [m2_desc]
+    mov rcx, [rax+24]
+    cmp rcx, 35
+    jne .fail
+    ; and asking for twice that must exceed a 64-page arena and fail cleanly
+    lea rdi, [m2_desc]
+    mov rsi, 0x8000000
+    mov rdx, 0x8000000
+    mov ecx, 0x8000000                ; 128 MiB in total
+    mov r8d, 1
+    call amd_gpuvm_map_range
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_gvcap]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2j3. Shader memory model: SH_MEM_CONFIG/BASES for the dispatch VMID.
 ; amdgpu programs these for every VMID before any dispatch; without them the
 ; shader engine keeps the reset address/prefetch mode.
@@ -1861,6 +1911,7 @@ msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
 msg_tlb:      db "FAIL: amd_vm_invalidate ACK/REQ", 10, 0
+msg_gvcap:    db "FAIL: amd_gpuvm capacity arithmetic", 10, 0
 msg_kfind:    db "FAIL: amd_kern_find", 10, 0
 msg_m2prep:   db "FAIL: amd_m2_prepare", 10, 0
 str_dummy:    db "dummy", 0
@@ -1940,6 +1991,8 @@ align 4096
 m2_arena:           resb 16*4096
 m2_img:             resb 0x2000
 m2_pool:            resb 0x900000
+align 4096
+cap_arena:          resb 512*1024
 kernfind_out:       resd 3
 mqd_buf:            resb 2048
 bringup_ctx:        resb 192

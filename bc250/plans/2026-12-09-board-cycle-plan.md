@@ -231,39 +231,50 @@ The expected failure mode if it is bounded: `LOAD_IP_FW`-style silence on the
 mapping, or the kernel writing nothing (completion fires, magic absent), which
 `amd_m2_run` already reports as `M2_FAIL_MAGIC` with the observed value.
 
-## 4c. The GPUVM capacity ceiling - what really limits "use the whole card"
+## 4c. GPU memory capacity: it is the arena size, not the page-table format
 
-`amd_gpuvm.asm` emits **4 KiB leaves only** (the 2 MiB block path was noted as
-"deliberately not emitted yet"). That silently caps how much of the 16 GB the GPU
-can ever address:
+The first version of this section said the driver could address "about 120 MiB"
+and that 2 MiB blocks were required to fix it. **That was wrong**: the ceiling is
+the 64-page arena chosen for bring-up, not anything architectural. Measured on the
+host (`/tmp` bench, 1 GiB identity map through the real `amd_gpuvm_map_range`):
 
-| scheme | pages of page table for 16 GiB | max addressable with the current 64-page arena |
+| span mapped | page tables consumed | populate time |
 |---|---|---|
-| 4 KiB leaves (today) | ~8192 L3 tables + interior | **~120 MiB** (60 L3 tables) |
-| 2 MiB blocks | 16 L2 tables + L0/L1/root = **19 pages** | ~61 GiB (so the whole card fits with room to spare) |
+| 1 GiB | 516 pages = 2.0 MiB | **2 ms** |
+| 12 GiB | 6159 pages = 24.1 MiB | ~24 ms |
+| 16 GiB | 8210 pages = 32.05 MiB | ~32 ms |
 
-So today's driver can map about **120 MiB** of GPU memory, not 16 GB. That is
-irrelevant to the M2 gate (image + kernarg + result + completion is ~5 pages) and
-to Cycle E (one page), but it is the single blocker for inference scale.
+Cost model with 4 KiB leaves: `root 1 + L1 1 + L2 (one per 1 GiB) + L3 (one per
+2 MiB of span)`, i.e. **one 4 KiB page of page table per 2 MiB of GPU address
+space**. Pinned by `test_gpuvm_capacity`, which maps 64 MiB and asserts exactly 35
+arena pages, then proves a 128 MiB request overflows a 64-page arena cleanly.
 
-Making blocks work is well-defined - the flags are verified from `amdgpu_vm.h`:
+So using the whole card needs **no new PTE machinery at all** - only:
 
-* `AMDGPU_PTE_VALID/SYSTEM/SNOOPED/EXECUTABLE/READABLE/WRITEABLE` = bits 0,1,2,4,5,6
-  (we already have these exactly right);
-* `AMDGPU_PDE_PTE = 1 << 54` marks an entry as a leaf at **PDE** level, i.e. a
-  block, instead of a pointer to a child table;
-* `AMDGPU_PDE_BFS(9) = 9 << 59` is the block fragment size, written in the
-  **parent** (L1) entry, per `gmc_v10_0_get_vm_pde`'s `AMDGPU_VM_PDB1` branch;
-* that same function also clears `PDE_PTE` / sets `PTE_TF` at PDB0 when
-  `adev->gmc.translate_further` - needs checking against this asic before the
-  block path is trusted.
+1. Allocate the arena from the memory map instead of the hardcoded 64 pages:
+   for a 12 GiB pool that is 6159 pages = 24 MiB, ~0.16% of RAM.
+2. Allocate the *data* pool at the size we actually want (today it is 12 MiB and
+   exists only for queue structures); `AllocatePages` for ~12 GiB, checked
+   against `EndOfDxefiMemoryMap`.
+3. Identity-map the pool once at boot (VA == PA, so no VA allocator is needed at
+   all) - ~24 ms of PTE stores.
 
-Order of work: after M2 and Cycle E pass, add a 2 MiB-block path to
-`amd_gpuvm_map` (taken only when VA and PA are both 2 MiB aligned and the range
-covers a full block, so the queue structures keep using pages), grow the arena to
-what the loader's memory map allows, then re-run the M2 gate with a large
-allocation. Host tests can cover the block path fully: map 1 GiB, walk several
-addresses inside it, assert identity and the PTE count.
+Where 2 MiB blocks still earn their place is **TLB reach, not capacity**: with
+4 KiB pages a few-thousand-entry L2 TLB covers ~8-16 MiB, while 2 MiB blocks give
+512x that, so a 12 GiB weight stream would thrash with pages and not with blocks.
+That is a performance item with a measurable payoff, and it is only worth
+verifying once inference actually runs - not a precondition for using the card.
+
+Two further cheap wins, once the pool is large:
+
+* the identity map can be filled in bulk (`rep stosq` per leaf table with
+  sequential PFNs) instead of one `amd_gpuvm_map` call per page - ~10-30x faster,
+  though 32 ms at boot may not be worth the code;
+* map lazily: only map the pool extent actually handed out, so a boot that uses
+  less memory pays less.
+
+Order of work: (1) and (2) after Cycle E confirms high memory is reachable at all,
+(3) blocks after inference runs and shows TLB pressure.
 
 ## 5. Risk controls
 
