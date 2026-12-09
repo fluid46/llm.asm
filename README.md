@@ -44,7 +44,7 @@ Modern AI stacks pull in gigabytes of Linux, Python, PyTorch, CUDA runtime, and 
 - **Built-In Tiny C Compiler & RAM-FS:** Compiles a Standard-C subset (`<os.h>` canvas API) in `<1 ms` directly in Ring-0 RAM into bounds-checked 8-byte bytecode inside a `32 KiB` code / `32 KiB` data sandbox (`500,000`-step guard, [`tiny_c.inc`](00-engine/baremetal/os/tiny_c.inc)).
 - **Atomic In-Place Hot-Reload:** The model calls `app_write`, `app_read`, `app_list`, and `app_run` across 16 RAM-FS slots ([`app_fs.inc`](00-engine/baremetal/os/app_fs.inc)). Compile errors never crash or overwrite a running app, while valid builds hot-reload live into the right pane.
 - **Non-Blocking Split-Pane UI (~22 Hz Live Loop):** Left pane holds persistent chat; right pane hosts the `nvtop` GPU HUD (`F1`), RAM-FS App Launcher (`F2`), or running C/Web apps (`F3`, `464x664`). [`wm_bg_pump`](00-engine/baremetal/os/wm_split.inc) ticks active apps at **~22 Hz** and dispatches keys **while Qwen4 generates tokens**.
-- **Live Themes, Reasoning & Ring-0 `:8080` API:** `set_theme` repaints `1280x800` in `<2 ms`; `/effort off|low|high|xhigh` switches visible `[THINK]` reasoning **without wiping KV cache**; pure-NASM Intel `e1000`/`e1000e` TCP/IPv4 serves an OpenAI HTTP/SSE API + editable Web UI on `:8080`.
+- **Live Themes, Reasoning & Ring-0 `:8080` API:** `set_theme` repaints `1280x800` in `<2 ms`; `/effort off|low|high|xhigh` switches visible `[THINK]` reasoning **without wiping KV cache**; the pure-NASM TCP/IPv4 stack serves an OpenAI HTTP/SSE API + editable Web UI on `:8080`.
 
 </td>
 </tr>
@@ -102,7 +102,7 @@ flowchart LR
     HAL --> AGENT["Agent Harness<br/>(/effort + Tool Loop + /reset)"]
     AGENT --> TINYC["Tiny C Compiler + 16-Slot RAM-FS<br/>(tiny_c.inc + app_fs.inc)"]
     TINYC --> FB["1280x800 Split-Pane GOP FB<br/>(Chat + nvtop HUD + ~22 Hz App Canvas)"]
-    HAL --> NET["Pure-ASM e1000 TCP/IPv4 (:8080)<br/>(OpenAI SSE + /health + /apps/* + Web UI)"]
+    HAL --> NET["Pure-ASM Ethernet / TCP/IPv4 (:8080)<br/>(OpenAI SSE + /health + /apps/* + Web UI)"]
 ```
 
 <details>
@@ -154,7 +154,7 @@ make -C 00-engine/baremetal iso \
 make -C 00-engine iso MODEL=/path/to/Qwen3.5-35B-A3B-Q4_K_M.gguf TARGET=nvidia-ga10x OUT=llm-asm-35b.iso
 ```
 
-Write the resulting ISO to a USB drive or attach it as a UEFI CD-ROM (`q35`, `OVMF`, VFIO GPU passthrough, RAM >= `1.5x` total GGUF/PLE size, standard VGA/GOP `1280x800` + optional COM1 serial). Attach an Intel `e1000`/`e1000e` NIC (`8086:100E`, `10D3`, `100F`, `1004`) to expose `:8080` (`GET /`, `GET /apps/<name>`, `GET /health`, `GET /v1/models`, `POST /v1/chat/completions`) via DHCPv4 with `192.168.1.250/24` fallback.
+Write the resulting ISO to a USB drive or attach it as a UEFI CD-ROM (`q35`, `OVMF`, VFIO GPU passthrough, RAM >= `1.5x` total GGUF/PLE size, standard VGA/GOP `1280x800` + optional COM1 serial). Supported Intel `e1000`/`e1000e` NICs (`8086:100E`, `10D3`, `100F`, `1004`) and Realtek RTL8168H/RTL8111H (`10EC:8168`, MAC XID `0x541`, [PHY caveat](00-engine/README.md#option-1-build--boot-the-zero-linux-uefi-iso-any-ampere-rtx-30xx--a-series)) expose `:8080` via DHCPv4 with a `192.168.1.250/24` fallback. Protected routes require the boot bearer token; see the [LAN console and API](00-engine/baremetal/README.md#lan-console-and-api).
 
 ### 2. Build Static Linux GPU Binaries (Zero `libc`, Zero `libcuda.so`)
 
@@ -183,7 +183,7 @@ Beyond the flagship bare-metal GPU OS, `llm.asm` spans seven zero-bloat low-leve
 |---|---|---:|---|
 | [`00-engine/`](00-engine/) | **Bare-Metal GPU OS & Static GPU Engines** | Pure x86-64 NASM + SM86/SM89 SASS (`BOOTX64_QWEN35.EFI` / `BOOTX64.EFI`) | Flagship UEFI AI OS (`Qwen4-35B-A3B` & `Qwen3.5-35B-A3B`), static Linux `/dev/nvidia*` engines, `llm-asm` CLI, epoll HTTP/SSE server, paged/radix scheduler, [`sass-toolchain`](00-engine/tools/sass-toolchain/), and Ada [`SM89` unified target](00-engine/PORTING_SM89.md) |
 | [`01-qwen3-inference/`](01-qwen3-inference/) | **Qwen3-0.6B Linux CPU Engine** | **33.2 KB** (`33,248 B`) pure x86-64 NASM | `126.8 tok/s` peak on EPYC 7642 (`40T`), **`+18%..+36%` vs `llama.cpp` CPU**, `64/64` PyTorch greedy parity, supports `.asmbin` v1/v2 (`Q8_0`) & v4 (`Q4_0`/`Q4_K`), optional `AVX1=1` fallback |
-| [`02-baremetal-os/`](02-baremetal-os/) | **Bootable SMP CPU Bare-Metal OS** | **50 KB** (`50,668 B`) pure x86-64 NASM | `74–94 ms` cold boot, `134.9 tok/s` KVM (`16` vCPUs), Proxmox `0 GB` disk (`55.4 tok/s`), built-in [`usb2ps2.asm`](shared/usb2ps2.asm) xHCI USB driver, `SSE2=1` / `AVX1=1` / `CHAT_SESSIONS=1..4` builds, `os-qwen35` for Qwen3.5-2B |
+| [`02-baremetal-os/`](02-baremetal-os/) | **Bootable SMP CPU Bare-Metal OS** | **50 KB** (`50,668 B`) pure x86-64 NASM | `74–94 ms` cold boot, `134.9 tok/s` KVM (`16` vCPUs), Proxmox `0 GB` disk (`55.4 tok/s`), built-in [`usb2ps2.asm`](shared/usb/usb2ps2.asm) xHCI USB driver, `SSE2=1` / `AVX1=1` / `CHAT_SESSIONS=1..4` builds, `os-qwen35` for Qwen3.5-2B |
 | [`03-minigpt-train/`](03-minigpt-train/) | **From-Scratch Mini-GPT Trainer + TUI** | **33.9 KB** (`33,872 B`) pure x86-64 NASM | `27,662 tok/s` training (`24T` EPYC 7642), `1.0000000000` gradient cosine across all 21 tensors vs PyTorch CPU, live `80x24` UTF-8 Braille TUI |
 | [`04-ring1-kernel-surgeon/`](04-ring1-kernel-surgeon/) | **Ring `-1` AMD SVM Kernel Surgeon** | **75.4 KB** (`75,424 B`) NASM + freestanding zero-libc C | Type-1 hypervisor running `MiniCPM5-2B` across 24 NPT-isolated LAPIC cores to live-patch Linux Ring-0 `#PF`/`#DE`/`#UD` faults (`97.54%` pass@1, `0%` dangerous) |
 | [`05-ebpf-jev/`](05-ebpf-jev/) | **Linux `6.12` eBPF LSM Recurrent Guard** | **21.3 KB** (`21,280 B`) INT8 RNN in eBPF C | `5.65 µs` median hook latency, `0` floats, `21,457` verified insns, `500/500` `0-LSB` parity, `h[32]` across `fork`/`exec`, atomic weight hot-swap |

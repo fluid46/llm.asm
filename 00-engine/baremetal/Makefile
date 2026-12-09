@@ -17,7 +17,7 @@ GGUF ?=
 ISO_OUT ?= build/llm-asm-$(TARGET).iso
 NVIDIA ?= build/open-gpu-kernel-modules-610.43.02
 
-.PHONY: all qwen35-efi amd-efi iso media boot verify clean
+.PHONY: all qwen35-efi amd-efi iso media boot verify test-net clean fuzz fuzz-replay amd-tests
 
 all: build/BOOTX64.EFI $(if $(OBJECTS),build/libgpu.so)
 
@@ -30,7 +30,7 @@ build/manifest.inc: tests/fixtures.py $(MODEL) $(FIRMWARE) | build
 build/ga102_blobs.inc: tests/extract_ga102_blobs.py | build
 	python3 $< "$(NVIDIA)" $@
 
-NET_DEPS := $(wildcard hal/*.inc drivers/net_e1000/*.inc net/*.inc)
+NET_DEPS := $(wildcard hal/*.inc drivers/net_*/*.inc net/*.inc)
 OS_DEPS := $(wildcard os/*.inc)
 
 .PHONY: build/nasm.flags.force
@@ -91,11 +91,18 @@ build/test_tiny_c: tests/native_tiny_c.asm os/tiny_c.inc os/tiny_c_state.inc | b
 	nasm -Werror -f elf64 $< -o build/native_tiny_c.o
 	ld -z noexecstack -o $@ build/native_tiny_c.o
 
-build/native_http_sec: tests/native_http_sec.asm net/http_openai.inc net/net_data.inc net/tcp_layout.inc net/web_ui.inc state.inc os/tiny_c_state.inc build/nasm.flags | build
+build/native_http_sec: tests/native_http_sec.asm net/http_openai.inc net/net_data.inc net/tcp_layout.inc net/web_ui.inc hal/net_layout.inc state.inc os/tiny_c_state.inc build/nasm.flags | build
 	nasm -Werror $(NASMFLAGS) -f elf64 $< -o build/native_http_sec.o
 	ld -z noexecstack -o $@ build/native_http_sec.o
 
-verify: build/libgpu.so build/native build/test_tiny_c build/native_http_sec
+build/test_rtl8168h: tests/native_rtl8168h.asm $(NET_DEPS) | build
+	nasm -Werror -f elf64 $< -o build/native_rtl8168h.o
+	ld -z noexecstack -o $@ build/native_rtl8168h.o
+
+test-net: build/test_rtl8168h
+	$<
+
+verify: build/libgpu.so build/native build/test_tiny_c build/native_http_sec test-net
 	build/native "$(FIRMWARE)"
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/verify.py "$(FIRMWARE)" "$(NVIDIA)"
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_tiny_c.py build/test_tiny_c
@@ -117,6 +124,50 @@ amd-tests: build/amd_driver_smoke build/amd_psp_sim
 	@echo "AMD driver smoke: PASS"
 	build/amd_psp_sim
 	@echo "AMD PSP simulator: PASS"
+
+# ---- Parser fuzzers (host libFuzzer; see tests/fuzz/README.md) ------------------
+# Build the REAL HTTP and DHCP parsers host-side and drive them with a PROT_NONE guard-page
+# oracle. `fuzz-replay` is the deterministic CI gate (committed corpus must run clean);
+# `fuzz` adds a short bounded libFuzzer run. Both need clang; neither needs a model.
+FUZZ_CC      ?= clang
+FUZZ_DIR     := tests/fuzz
+FUZZ_SECONDS ?= 30
+HTTP_FUZZ_DEPS := net/http_openai.inc net/net_data.inc net/tcp_layout.inc net/web_ui.inc state.inc os/tiny_c_state.inc
+DHCP_FUZZ_DEPS := net/udp_dhcp.inc
+
+build/http_shim.o: $(FUZZ_DIR)/http_shim.asm $(HTTP_FUZZ_DEPS) | build
+	nasm -Werror $(NASMFLAGS) -f elf64 -I. $< -o $@
+build/dhcp_shim.o: $(FUZZ_DIR)/dhcp_shim.asm $(DHCP_FUZZ_DEPS) | build
+	nasm -Werror $(NASMFLAGS) -f elf64 -I. $< -o $@
+
+build/replay_http: $(FUZZ_DIR)/fuzz_http.c build/http_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -DREPLAY_MAIN -fsanitize=address -I$(FUZZ_DIR) $< build/http_shim.o -Wl,-z,noexecstack -o $@
+build/replay_json: $(FUZZ_DIR)/fuzz_json.c build/http_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -DREPLAY_MAIN -fsanitize=address -I$(FUZZ_DIR) $< build/http_shim.o -Wl,-z,noexecstack -o $@
+build/replay_dhcp: $(FUZZ_DIR)/fuzz_dhcp.c build/dhcp_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -DREPLAY_MAIN -fsanitize=address -I$(FUZZ_DIR) $< build/dhcp_shim.o -Wl,-z,noexecstack -o $@
+build/fuzz_selftest: $(FUZZ_DIR)/fuzz_selftest.c $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -I$(FUZZ_DIR) $< -o $@
+
+fuzz-replay: build/fuzz_selftest build/replay_http build/replay_json build/replay_dhcp
+	./build/fuzz_selftest
+	./build/replay_http $(FUZZ_DIR)/corpus/http/*
+	./build/replay_json $(FUZZ_DIR)/corpus/json/*
+	./build/replay_dhcp $(FUZZ_DIR)/corpus/dhcp/*
+
+build/fuzz_http: $(FUZZ_DIR)/fuzz_http.c build/http_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -fsanitize=fuzzer,address -I$(FUZZ_DIR) $< build/http_shim.o -Wl,-z,noexecstack -o $@
+build/fuzz_json: $(FUZZ_DIR)/fuzz_json.c build/http_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -fsanitize=fuzzer,address -I$(FUZZ_DIR) $< build/http_shim.o -Wl,-z,noexecstack -o $@
+build/fuzz_dhcp: $(FUZZ_DIR)/fuzz_dhcp.c build/dhcp_shim.o $(FUZZ_DIR)/fuzz_guard.h | build
+	$(FUZZ_CC) -O1 -g -fsanitize=fuzzer,address -I$(FUZZ_DIR) $< build/dhcp_shim.o -Wl,-z,noexecstack -o $@
+
+# Fuzz into a scratch copy so the committed corpus stays pristine.
+fuzz: build/fuzz_http build/fuzz_json build/fuzz_dhcp
+	rm -rf build/corpus && cp -r $(FUZZ_DIR)/corpus build/corpus
+	./build/fuzz_http -max_total_time=$(FUZZ_SECONDS) -max_len=24576 -dict=$(FUZZ_DIR)/http.dict build/corpus/http
+	./build/fuzz_json -max_total_time=$(FUZZ_SECONDS) -max_len=24576 -dict=$(FUZZ_DIR)/json.dict build/corpus/json
+	./build/fuzz_dhcp -max_total_time=$(FUZZ_SECONDS) -max_len=1200  -dict=$(FUZZ_DIR)/dhcp.dict build/corpus/dhcp
 
 clean:
 	rm -rf build

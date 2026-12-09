@@ -267,7 +267,8 @@ k_m2_exp:   db ` exp=`,0
 %include "drivers/nvidia_ga10x/pci_ids.inc"
 %endif
 ; AMD gfx1013 PCI table is included by drivers/amd_gfx1013/amd_probe.inc
-%include "drivers/net_e1000/pci_ids.inc"
+; (upstream moved the shared NIC PCI ids to hal/net_pci_ids.inc)
+%include "hal/net_pci_ids.inc"
 %include "net/net_data.inc"
 %include "net/web_ui.inc"
 align 256, db 0
