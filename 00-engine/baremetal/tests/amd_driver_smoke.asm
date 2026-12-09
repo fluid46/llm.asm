@@ -70,6 +70,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_mqd_offsets
     call test_queue_pool
     call test_pfn_mask
     call test_dispatch
@@ -650,8 +651,8 @@ test_aql:
     call amd_aql_setup
     test eax, eax
     jz .fail
-    ; HQD window in fake BAR0 must equal mqd+0x1fc
-    lea rbx, [mqd_buf + 0x1fc]
+    ; HQD window in fake BAR0 must equal mqd+MQD_HQD_BLOCK_OFF
+    lea rbx, [mqd_buf + MQD_HQD_BLOCK_OFF]
     lea r12, [fake_bar0]
     xor ecx, ecx
 .cmp:
@@ -810,6 +811,67 @@ test_bringup:
     inc dword [failures]
     ret
 
+
+; ---------------------------------------------------------------------------
+; 2j1. MQD offsets must match struct v10_compute_mqd (v10_structs.h) exactly.
+; Regression: every offset from compute_pipelinestat_enable onward was 4 bytes
+; low, so amd_hqd_load copied the 56-register HQD window from 4 bytes early and
+; the CP received every value shifted by one field. The expected values below
+; are re-derived from the struct definition; keep them in sync with it.
+; ---------------------------------------------------------------------------
+%macro MQDCHK 2
+    mov eax, %1
+    cmp eax, %2
+    jne .fail
+%endmacro
+
+test_mqd_offsets:
+    MQDCHK MQD_HEADER,               0x000
+    MQDCHK MQD_PIPELINESTAT,         0x02c
+    MQDCHK MQD_STATIC_SE0,           0x05c
+    MQDCHK MQD_STATIC_SE1,           0x060
+    MQDCHK MQD_STATIC_SE2,           0x068
+    MQDCHK MQD_STATIC_SE3,           0x06c
+    MQDCHK MQD_MISC_RESERVED,        0x080
+    MQDCHK MQD_BASE_ADDR_LO,         0x200
+    MQDCHK MQD_BASE_ADDR_HI,         0x204
+    MQDCHK MQD_HQD_ACTIVE,           0x208
+    MQDCHK MQD_HQD_VMID,             0x20c
+    MQDCHK MQD_PERSISTENT_STATE,     0x210
+    MQDCHK MQD_QUEUE_PRIORITY,       0x218
+    MQDCHK MQD_QUANTUM,              0x21c
+    MQDCHK MQD_PQ_BASE_LO,           0x220
+    MQDCHK MQD_PQ_BASE_HI,           0x224
+    MQDCHK MQD_PQ_RPTR,              0x228
+    MQDCHK MQD_PQ_RPTR_REPORT_LO,    0x22c
+    MQDCHK MQD_PQ_RPTR_REPORT_HI,    0x230
+    MQDCHK MQD_PQ_WPTR_POLL_LO,      0x234
+    MQDCHK MQD_PQ_WPTR_POLL_HI,      0x238
+    MQDCHK MQD_PQ_DOORBELL_CONTROL,  0x23c
+    MQDCHK MQD_PQ_CONTROL,           0x244
+    MQDCHK MQD_IB_CONTROL,           0x254
+    MQDCHK MQD_IQ_TIMER,             0x258
+    MQDCHK MQD_MQD_CONTROL,          0x288
+    MQDCHK MQD_EOP_BASE_LO,          0x294
+    MQDCHK MQD_EOP_BASE_HI,          0x298
+    MQDCHK MQD_EOP_CONTROL,          0x29c
+    MQDCHK MQD_AQL_CONTROL,          0x2d4
+    MQDCHK MQD_PQ_WPTR_LO,           0x2d8
+    MQDCHK MQD_PQ_WPTR_HI,           0x2dc
+    ; the HQD register window is cp_mqd_base_addr_lo .. cp_hqd_pq_wptr_hi = 56
+    MQDCHK MQD_HQD_BLOCK_OFF,        0x200
+    mov eax, MQD_PQ_WPTR_HI
+    sub eax, MQD_HQD_BLOCK_OFF
+    shr eax, 2
+    inc eax
+    cmp eax, 56
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_mqd]
+    call print
+    inc dword [failures]
+    ret
 
 ; ---------------------------------------------------------------------------
 ; 2j2. Queue-structure allocations must succeed in the bring-up pool.
@@ -1248,6 +1310,7 @@ msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
+msg_mqd:      db "FAIL: MQD offsets drifted from v10_structs.h", 10, 0
 msg_pfnw:     db "FAIL: PTE PFN mask / walk returned 0", 10, 0
 msg_mapfail:   db "FAIL: amd_gpuvm_map returned 0", 10, 0
 msg_disp:     db "FAIL: amd_kernel_dispatch", 10, 0

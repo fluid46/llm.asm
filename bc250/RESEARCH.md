@@ -96,38 +96,64 @@ use the PSP bootloader interface or the RLC autoload path (see upstream
 4. Is SDMA usable at all on this board without the navi12 microcode?
 5. Exact GTT aperture the loader should expose to the GGUF streamer.
 
-## 8. MQD (AQL queue) build spec — offset-resolved, ready to implement
+## 8. MQD (AQL queue) build spec - offset-resolved, ready to implement
 
 Source: `struct v10_compute_mqd` (drivers/gpu/drm/amd/include/v10_structs.h) and
-`gfx_v10_0_compute_mqd_init()` (gfx_v10_0.c). Struct is 511 dwords (2044 B).
-The HQD register window that `amd_hqd_load` copies lives at **MQD + 0x1FC** and
-spans 56 dwords to `cp_hqd_pq_wptr_hi` (+0x2D8).
+`gfx_v10_0_compute_mqd_init()` (gfx_v10_0.c), cross-checked against KFD's
+`init_mqd`/`update_mqd` in `kfd_mqd_v10.c`.
+
+**Correction (2026-12-09).** The offsets in this table used to be 4 bytes low
+from `compute_pipelinestat_enable` onward (the old table claimed the HQD window
+starts at 0x1FC). That was wrong: `amd_hqd_load` therefore copied the 56-register
+HQD window from 4 bytes early, so **every** value the CP received was shifted by
+one field - the first register got a reserved word. The table below is re-derived
+by walking the struct declaration (no skipped members; total size 0x800 = 2048
+bytes = 512 dwords) and `tests/amd_driver_smoke.asm::test_mqd_offsets` now pins
+every entry against it.
 
 | field | off | value |
 |---|---|---|
 | `header` | 0x000 | `0xC0310800` |
-| `compute_pipelinestat_enable` | 0x028 | 1 |
-| `compute_static_thread_mgmt_se0..3` | 0x058..0x068 | `0xffffffff` |
-| `compute_misc_reserved` | 0x07c | 3 |
-| `cp_mqd_base_addr_lo/hi` | 0x1fc/0x200 | MQD GPU VA (`lo & ~3`, `hi = va>>32`) |
-| `cp_hqd_active` | 0x204 | 1 (enable queue) |
-| `cp_hqd_vmid` | 0x208 | 0 |
-| `cp_hqd_persistent_state` | 0x20c | `PRELOAD_SIZE = 0x53` |
-| `cp_hqd_queue_priority` | 0x214 | e.g. 0 |
-| `cp_hqd_quantum` | 0x218 | `QUANTUM_EN=1, QUANTUM_SCALE=1, QUANTUM_DURATION=1` |
-| `cp_hqd_pq_base_lo/hi` | 0x21c/0x220 | ring GPU VA `>> 8` |
-| `cp_hqd_pq_rptr` | 0x224 | 0 |
-| `cp_hqd_pq_rptr_report_addr_lo/hi` | 0x228/0x22c | rptr-GPU-VA (`lo & ~3`, `hi & 0xffff`) |
-| `cp_hqd_pq_doorbell_control` | 0x238 | `DOORBELL_EN=1, DOORBELL_OFFSET=<idx>` |
-| `cp_hqd_pq_control` | 0x240 | `QUEUE_SIZE=(order_base_2(size/4)-1), RPTR_BLOCK_SIZE=9, UNORD_DISPATCH=1, PRIV_STATE=1, KMD_QUEUE=1` |
-| `cp_hqd_dequeue_request` | 0x25c | 0 |
-| `cp_mqd_control` | 0x284 | `VMID = 0` |
-| `cp_hqd_eop_base_addr_lo/hi` | 0x290/0x294 | EOP ring `>> 8` |
-| `cp_hqd_eop_control` | 0x298 | `EOP_SIZE = order_base_2(GFX10_MEC_HPD_SIZE/4)-1` |
-| `cp_hqd_aql_control` | 0x2d0 | set `AQL_ENABLE` for an AQL queue (check sh_mask bit) |
-| `cp_hqd_pq_wptr_lo/hi` | 0x2d4/0x2d8 | 0 |
+| `compute_pipelinestat_enable` | 0x02c | 1 |
+| `compute_static_thread_mgmt_se0..3` | 0x05c..0x06c | `0xffffffff` |
+| `compute_misc_reserved` | 0x080 | 3 |
+| `cp_mqd_base_addr_lo/hi` | 0x200/0x204 | MQD GPU VA |
+| `cp_hqd_active` | 0x208 | 1 (enable queue) |
+| `cp_hqd_vmid` | 0x20c | 0 |
+| `cp_hqd_persistent_state` | 0x210 | `PRELOAD_REQ=1, PRELOAD_SIZE=0x53` |
+| `cp_hqd_queue_priority` | 0x218 | 0 |
+| `cp_hqd_quantum` | 0x21c | `EN=1, SCALE=1, DURATION=1` |
+| `cp_hqd_pq_base_lo/hi` | 0x220/0x224 | ring GPU VA `>> 8` |
+| `cp_hqd_pq_rptr` | 0x228 | 0 |
+| `cp_hqd_pq_rptr_report_addr_lo/hi` | 0x22c/0x230 | rptr report GPU VA |
+| `cp_hqd_pq_wptr_poll_addr_lo/hi` | 0x234/0x238 | wptr poll GPU VA |
+| `cp_hqd_pq_doorbell_control` | 0x23c | doorbell offset, BIF_DROP for AQL |
+| `cp_hqd_pq_control` | 0x244 | see below |
+| `cp_hqd_ib_control` | 0x254 | `3 << MIN_IB_AVAIL_SIZE(20)` |
+| `cp_hqd_iq_timer` | 0x258 | 0 |
+| `cp_mqd_control` | 0x288 | `PRIV_STATE=1` |
+| `cp_hqd_eop_base_addr_lo/hi` | 0x294/0x298 | EOP ring GPU VA `>> 8` |
+| `cp_hqd_eop_control` | 0x29c | `ffs(eop_bytes/4)-2`, capped at 0xA |
+| `cp_hqd_aql_control` | 0x2d4 | `CONTROL0=1` for an AQL queue |
+| `cp_hqd_pq_wptr_lo/hi` | 0x2d8/0x2dc | 0 |
 
-Then: `amd_hqd_load(mqd + 0x1fc, queue_mask)` to push the window into the HQD,
+**The HQD register window** that `amd_hqd_load` copies is
+`cp_mqd_base_addr_lo` .. `cp_hqd_pq_wptr_hi` = **MQD + 0x200, 56 dwords**.
+
+`cp_hqd_pq_control` per KFD `update_mqd`:
+
+```
+pq_control  = 5 << RPTR_BLOCK_SIZE(8)          ; = 0x500
+pq_control |= ffs(queue_bytes/4) - 2           ; QUEUE_SIZE field, bits[5:0]
+              ; 4096-byte ring -> ffs(1024)=11 -> 9
+if AQL:
+  pq_control |= NO_UPDATE_RPTR(27) | 2<<SLOT_BASED_WPTR(18) | QUEUE_FULL_EN(14)
+```
+
+so a 4096-byte AQL ring is `0x500 | 9 | ...AQL bits`. Note `RPTR_BLOCK_SIZE` is
+**5**, not 9 - an earlier note here had those two fields swapped.
+
+Then: `amd_hqd_load(mqd + 0x200, queue_mask)` to push the window into the HQD,
 and invalidate the queue's VMID via `amd_vm_invalidate`.
 
 **Implemented** in `amd_aql.asm` (values from KFD `kfd_mqd_manager_v10.c`, which

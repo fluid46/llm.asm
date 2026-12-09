@@ -20,39 +20,39 @@
 
 ; --- struct v10_compute_mqd offsets (dwords, from v10_structs.h) ---
 %define MQD_HEADER                0x000
-%define MQD_PIPELINESTAT          0x028
-%define MQD_STATIC_SE0            0x058
-%define MQD_STATIC_SE1            0x05c
-%define MQD_STATIC_SE2            0x064
-%define MQD_STATIC_SE3            0x068
-%define MQD_MISC_RESERVED         0x07c
-%define MQD_BASE_ADDR_LO          0x1fc
-%define MQD_BASE_ADDR_HI          0x200
-%define MQD_HQD_ACTIVE            0x204
-%define MQD_HQD_VMID              0x208
-%define MQD_PERSISTENT_STATE      0x20c
-%define MQD_QUEUE_PRIORITY        0x214
-%define MQD_QUANTUM               0x218
-%define MQD_PQ_BASE_LO            0x21c
-%define MQD_PQ_BASE_HI            0x220
-%define MQD_PQ_RPTR               0x224
-%define MQD_PQ_RPTR_REPORT_LO     0x228
-%define MQD_PQ_RPTR_REPORT_HI     0x22c
-%define MQD_PQ_WPTR_POLL_LO       0x230
-%define MQD_PQ_WPTR_POLL_HI       0x234
-%define MQD_PQ_DOORBELL_CONTROL   0x238
-%define MQD_PQ_CONTROL            0x240
-%define MQD_IB_CONTROL            0x250
-%define MQD_IQ_TIMER              0x254
-%define MQD_MQD_CONTROL           0x284
-%define MQD_EOP_BASE_LO           0x290
-%define MQD_EOP_BASE_HI           0x294
-%define MQD_EOP_CONTROL           0x298
-%define MQD_AQL_CONTROL           0x2d0
-%define MQD_PQ_WPTR_LO            0x2d4
-%define MQD_PQ_WPTR_HI            0x2d8
+%define MQD_PIPELINESTAT          0x02c
+%define MQD_STATIC_SE0            0x05c
+%define MQD_STATIC_SE1            0x060
+%define MQD_STATIC_SE2            0x068
+%define MQD_STATIC_SE3            0x06c
+%define MQD_MISC_RESERVED         0x080
+%define MQD_BASE_ADDR_LO          0x200
+%define MQD_BASE_ADDR_HI          0x204
+%define MQD_HQD_ACTIVE            0x208
+%define MQD_HQD_VMID              0x20c
+%define MQD_PERSISTENT_STATE      0x210
+%define MQD_QUEUE_PRIORITY        0x218
+%define MQD_QUANTUM               0x21c
+%define MQD_PQ_BASE_LO            0x220
+%define MQD_PQ_BASE_HI            0x224
+%define MQD_PQ_RPTR               0x228
+%define MQD_PQ_RPTR_REPORT_LO     0x22c
+%define MQD_PQ_RPTR_REPORT_HI     0x230
+%define MQD_PQ_WPTR_POLL_LO       0x234
+%define MQD_PQ_WPTR_POLL_HI       0x238
+%define MQD_PQ_DOORBELL_CONTROL   0x23c
+%define MQD_PQ_CONTROL            0x244
+%define MQD_IB_CONTROL            0x254
+%define MQD_IQ_TIMER              0x258
+%define MQD_MQD_CONTROL           0x288
+%define MQD_EOP_BASE_LO           0x294
+%define MQD_EOP_BASE_HI           0x298
+%define MQD_EOP_CONTROL           0x29c
+%define MQD_AQL_CONTROL           0x2d4
+%define MQD_PQ_WPTR_LO            0x2d8
+%define MQD_PQ_WPTR_HI            0x2dc
 %define MQD_SIZE_BYTES            2048
-%define MQD_HQD_BLOCK_OFF         0x1fc          ; amd_hqd_load window
+%define MQD_HQD_BLOCK_OFF         0x200          ; amd_hqd_load window
 
 ; --- field values (kfd_mqd_manager_v10.c) ---
 %define MQD_HDR_MAGIC             0xc0310800
