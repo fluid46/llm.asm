@@ -72,6 +72,7 @@ _start:
     call test_bringup
     call test_map_range
     call test_kern_find
+    call test_m2_prepare
     call test_sh_mem
     call test_mqd_offsets
     call test_queue_pool
@@ -932,6 +933,105 @@ test_queue_pool:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2j00. M2 prepare phase: allocate + copy + map the kernel image, kernarg,
+; result and completion buffers, program SH_MEM, resolve the descriptor and
+; fill the kernarg. This is the half of the M2 gate that failed on hardware at
+; stage 0x14 (GPUVM mapping), so it is exercised here: every VA is walked back
+; to prove the translation is identity.
+; ---------------------------------------------------------------------------
+test_m2_prepare:
+    ; a real 9 MiB pool so the image copy and kernarg stores are valid memory
+    lea rax, [m2_pool]
+    add rax, 0x1fffff
+    and rax, -0x200000
+    mov [m2_vram_base], rax
+    mov [m2_vram_cur], rax
+    add rax, 0x900000
+    mov [m2_vram_limit], rax
+
+    ; page table arena
+    lea rax, [m2_arena]
+    mov [m2_desc+0], rax
+    mov [m2_desc+8], rax
+    mov qword [m2_desc+16], 16
+    mov qword [m2_desc+24], 0
+    lea rdi, [m2_desc]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+
+    ; fake GFXK image holding one entry: k_smoke at desc_off 0x1500
+    lea rdi, [m2_img]
+    mov dword [rdi+0],  0x4b584647
+    mov dword [rdi+4],  1
+    mov dword [rdi+8],  1
+    mov dword [rdi+0x10], 0x40        ; name_off
+    mov dword [rdi+0x14], 0x1500      ; desc_off
+    mov dword [rdi+0x18], 0x2b00      ; code_off
+    mov dword [rdi+0x1c], 0x34        ; code_size
+    lea rbx, [m2_img+0x40]
+    lea rcx, [str_ksmoke]
+    call strcopy
+
+    lea rdi, [m2_desc]
+    lea rsi, [m2_img]
+    mov edx, 0x2000
+    call amd_m2_prepare
+    test eax, eax
+    jz .fail
+
+    ; kernel_object = img_va + desc_off
+    mov rax, [amd_m2_img_va]
+    add rax, 0x1500
+    cmp [amd_m2_kernel_obj_va], rax
+    jne .fail
+
+    ; kernarg[0] = result VA
+    mov rax, [amd_m2_karg_va]
+    mov rcx, [amd_m2_res_va]
+    cmp [rax], rcx
+    jne .fail
+
+    ; every mapped VA must translate to itself
+    mov rax, [amd_m2_img_va]
+    mov [m2_va_tab+0], rax
+    mov rax, [amd_m2_karg_va]
+    mov [m2_va_tab+8], rax
+    mov rax, [amd_m2_res_va]
+    mov [m2_va_tab+16], rax
+    mov rax, [amd_m2_comp_va]
+    mov [m2_va_tab+24], rax
+    lea r15, [m2_va_tab]
+    xor r14d, r14d
+.walk:
+    cmp r14d, 4
+    jae .walks_done
+    mov rsi, [r15+r14*8]
+    lea rdi, [m2_desc]
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    mov rax, [r15+r14*8]
+    cmp [walk_out], rax
+    jne .fail
+    inc r14d
+    jmp .walk
+.walks_done:
+    ; the buffers must not collide
+    mov rax, [amd_m2_img_va]
+    cmp rax, [amd_m2_karg_va]
+    je .fail
+    cmp rax, [amd_m2_res_va]
+    je .fail
+    ret
+.fail:
+    lea rdi, [msg_m2prep]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2j0. GFXK kernel lookup by name (used by the M2 gate to find k_smoke's
 ; descriptor). Index-based lookup was rejected: repacking must not be able to
 ; silently dispatch the wrong kernel.
@@ -1448,6 +1548,7 @@ msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
 msg_kfind:    db "FAIL: amd_kern_find", 10, 0
+msg_m2prep:   db "FAIL: amd_m2_prepare", 10, 0
 str_dummy:    db "dummy", 0
 str_ksmoke:   db "k_smoke", 0
 str_absent:   db "nope", 0
@@ -1482,6 +1583,9 @@ hud_wait_tot:       resq 1
 amd_gpuvm_desc:     resq 6
 amd_gpuvm_fail_va: resq 1
 amd_m2_result:      resq 1
+amd_m2_img_va:      resq 1
+amd_m2_karg_va:     resq 1
+amd_m2_kernel_obj_va: resq 1
 amd_m2_res_va:      resq 1
 amd_m2_comp_va:     resq 1
 
@@ -1516,6 +1620,12 @@ pfn_step:           resd 2
 jt_data:            resd 4
 hqd_block:          resd 56
 gfxk_img:           resb 0x100
+m2_va_tab:          resq 4
+m2_desc:            resq 6
+align 4096
+m2_arena:           resb 16*4096
+m2_img:             resb 0x2000
+m2_pool:            resb 0x900000
 kernfind_out:       resd 3
 mqd_buf:            resb 2048
 bringup_ctx:        resb 192

@@ -7,13 +7,16 @@
 ; Opt-in only. It runs when a file named \LLMM2 exists in the ESP root, so a
 ; bring-up cycle that does not want this path behaves exactly as before.
 ;
-; What it does, in the order amdgpu's compute path does it:
-;   1. put the packed kernel image in GPU-visible memory (KERNELS.BIN)
-;   2. allocate the kernarg segment and the result/completion buffers
-;   3. map all four in the GPUVM page table (SYSTEM aperture - system RAM!)
-;   4. program SH_MEM_CONFIG / SH_MEM_BASES for the dispatch VMID
-;   5. build the AQL packet with kernel_object = img_va + <kernel>.desc_off
-;   6. submit, wait for the completion signal, read the result back
+; Split in two so the risky half is testable without a GPU:
+;
+;   amd_m2_prepare()  allocates the buffers and builds the GPUVM mappings, then
+;                     fills the kernarg and resolves the kernel descriptor. All
+;                     of that is ordinary memory work, so the host tests run it
+;                     and then walk every mapped VA to prove the translation is
+;                     identity. This is the phase that failed on hardware at
+;                     stage 0x14, which is why it is separated out.
+;   amd_m2_run()      dispatches, waits for the completion signal, reads the
+;                     result back and reports the verdict.
 ;
 ; The kernel used is `k_smoke`, the smallest possible program: it takes one
 ; u64 out_va and writes a 64-bit magic to it. That exercises the queue, the
@@ -28,38 +31,38 @@
 
 %ifndef AMD_GUVM_APERTURE_SYSTEM
 ; PTE aperture selector: our buffers are system RAM, so the PTE carries the
-; SYSTEM (and SNOOPED) bits. Defined in amd_gpuvm.asm for the rest of the driver.
+; SYSTEM (and SNOOPED) bits.
 %define AMD_GUVM_APERTURE_SYSTEM 1
 %endif
 
 %define AMD_M2_MAGIC_LO     0x35324342        ; "BC25"
 %define AMD_M2_MAGIC_HI     0x324d4030        ; "0@M2"
-%define AMD_M2_KERNEL_NAME  `k_smoke`
 
-; stage 13 failure codes, reported through amd_boot_failval
+; failure codes, reported through amd_boot_failval(edi = code, rsi = value)
 %define M2_FAIL_IMG_ALLOC   0x01
 %define M2_FAIL_KARG_ALLOC  0x02
 %define M2_FAIL_RES_ALLOC   0x03
 %define M2_FAIL_COMP_ALLOC  0x04
-%define M2_FAIL_MAP_IMG    0x05
+%define M2_FAIL_MAP_IMG     0x05
 %define M2_FAIL_MAP_KARG    0x06
 %define M2_FAIL_MAP_RES     0x07
 %define M2_FAIL_MAP_COMP    0x08
 %define M2_FAIL_LOOKUP      0x09
-%define M2_FAIL_DISPATCH    0x0A
-%define M2_FAIL_TIMEOUT     0x0B
-%define M2_FAIL_MAGIC       0x0C
+%define M2_FAIL_NOT_PREPD   0x0A
+%define M2_FAIL_DISPATCH    0x0B
+%define M2_FAIL_TIMEOUT     0x0C
+%define M2_FAIL_MAGIC       0x0D
 
 amd_m2_name: db "k_smoke", 0
 
 ; ----------------------------------------------------------------------------
 ; amd_kern_find(rdi = GFXK image, rsi = NUL-terminated ASCII name, rdx = out[3])
 ;   -> eax = 1 found / 0 not found
-; Same header pack.py writes (see kernels/gfx1013/pack.py):
+; Header written by kernels/gfx1013/pack.py:
 ;   0x00 'GFXK' | 0x04 version | 0x08 count | 0x0c total
 ;   0x10 entry[count]: name_off, desc_off, code_off, code_size
-; Searching by name rather than index so repacking cannot silently
-; dispatch the wrong kernel.
+; Look up by name rather than index so a repack cannot silently dispatch the
+; wrong kernel.
 ; ----------------------------------------------------------------------------
 api amd_kern_find
     push rbx
@@ -79,14 +82,11 @@ api amd_kern_find
 .entry:
     cmp ebx, r15d
     jae .bad
-    ; entry = image + 0x10 + i*16
     mov eax, ebx
     shl eax, 4
     lea r8, [r12 + rax + 0x10]
-    ; candidate name = image + name_off
     mov eax, [r8]
-    lea r9, [r12 + rax]
-    ; compare ASCII
+    lea r9, [r12 + rax]               ; candidate name
     mov r10, r13
 .cmp:
     mov al, [r9]
@@ -121,11 +121,13 @@ api amd_kern_find
     ret
 
 ; ----------------------------------------------------------------------------
-; amd_m2_smoke(rdi = amd_gpuvm_desc, rsi = kernels image cpu ptr, rdx = len)
-;   -> eax = 1 gate met / 0 failed
-; Leaves the 64-bit value read back from GPU memory in [amd_m2_result].
+; amd_m2_prepare(rdi = amd_gpuvm_desc, rsi = kernels image cpu ptr, rdx = len)
+;   -> eax = 1 ready / 0 failed
+; Allocates image + kernarg + result + completion, maps them, programs the
+; shader memory model, fills the kernarg and resolves the kernel descriptor.
+; On success amd_m2_run() can dispatch.
 ; ----------------------------------------------------------------------------
-api amd_m2_smoke
+api amd_m2_prepare
     push rbx
     push rbp
     push r12
@@ -136,31 +138,32 @@ api amd_m2_smoke
     mov r12, rdi                      ; gpuvm desc
     mov r13, rsi                      ; image cpu ptr
     mov r14, rdx                      ; image length
+    mov qword [amd_m2_kernel_obj_va], 0
     mov qword [amd_m2_result], 0
 
-    ; --- 1: kernel image into GPU-visible memory (identity: VA == PA) ---
+    ; --- kernel image into GPU-visible memory (identity: VA == PA) ---
     mov rdi, r14
     xor esi, esi
     call driver_alloc
     test rax, rax
     jz .fail_img
-    mov r15, rax                      ; image VA
-    mov rbx, rax
-    ; copy the image
-    mov rdi, rbx
+    mov r15, rax
+    mov [amd_m2_img_va], rax
+    mov rdi, rax
     mov rsi, r13
     mov rcx, r14
     cld
     rep movsb
 
-    ; --- 2: kernarg (8 bytes, page granule) + result + completion ---
+    ; --- kernarg (one u64), result, completion ---
     mov rdi, 4096
     xor esi, esi
     call driver_alloc
     test rax, rax
     jz .fail_karg
-    mov rbp, rax                      ; kernarg VA/PA
-    mov qword [rbp], 0                ; filled in after the result VA is known
+    mov rbp, rax
+    mov [amd_m2_karg_va], rax
+    mov qword [rax], 0
 
     mov rdi, 4096
     xor esi, esi
@@ -179,7 +182,7 @@ api amd_m2_smoke
     mov [amd_m2_comp_va], rax
     mov qword [rax], 0                ; completion signal starts at 0
 
-    ; --- 3: map image, kernarg, result, completion (system aperture) ---
+    ; --- map all four (system aperture: these are system pages) ---
     mov rdi, r12
     mov rsi, r15
     mov rdx, r15
@@ -216,60 +219,22 @@ api amd_m2_smoke
     test eax, eax
     jz .fail_map_comp
 
-    ; --- 4: shader memory model for the dispatch VMID ---
+    ; --- shader memory model for the dispatch VMID ---
     xor edi, edi
     call amd_sh_mem_init
 
-    ; --- 5: find the kernel descriptor in the image ---
+    ; --- resolve the kernel descriptor and fill the kernarg ---
     mov rdi, r13
     lea rsi, [amd_m2_name]
     lea rdx, [rsp]
     call amd_kern_find
     test eax, eax
     jz .fail_lookup
-    ; kernarg[0] = result VA (identity, so the same value is its GPU VA)
+    mov eax, [rsp]                    ; desc_off
+    add rax, r15                      ; kernel_object = img_va + desc_off
+    mov [amd_m2_kernel_obj_va], rax
     mov rax, [amd_m2_res_va]
-    mov qword [rbp], rax
-
-    ; --- 6: build + submit the AQL packet ---
-    mov rax, r15
-    mov ecx, [rsp]                    ; desc_off
-    add rax, rcx                      ; kernel_object = img_va + desc_off
-    mov rdi, rax
-    mov rsi, rbp                      ; kernarg address
-    mov rdx, [amd_m2_comp_va]         ; completion signal address
-    mov ecx, 1                        ; grid_x
-    mov r8d, 1                        ; wg_x
-    call amd_kernel_dispatch
-    test eax, eax
-    jz .fail_dispatch
-
-    ; --- 7: wait for the completion signal, then read the result ---
-    mov rdi, [amd_m2_comp_va]
-    mov esi, 1
-    mov edx, 4000000                  ; bounded: ~4M polls, then give up
-    call amd_m2_wait
-    test eax, eax
-    jz .fail_timeout
-
-    mov rax, [amd_m2_res_va]
-    mov rbx, [rax]
-    mov [amd_m2_result], rbx
-    ; compare against the magic the kernel was told to write
-    mov rcx, AMD_M2_MAGIC_LO
-    cmp ebx, ecx
-    jne .fail_magic
-    mov rcx, AMD_M2_MAGIC_HI
-    shr rbx, 32
-    cmp ebx, ecx
-    jne .fail_magic
-
-    ; gate met: publish the value and the completion signal
-    push rdi
-    mov rsi, [amd_m2_result]
-    mov edi, 0x8F9
-    call amd_boot_marker_val
-    pop rdi
+    mov qword [rbp], rax              ; kernarg[0] = result VA
     mov eax, 1
     jmp .out
 
@@ -290,22 +255,9 @@ api amd_m2_smoke
 .fail_map_comp: mov edi, M2_FAIL_MAP_COMP
     jmp .fail
 .fail_lookup:   mov edi, M2_FAIL_LOOKUP
-    jmp .fail
-.fail_dispatch: mov edi, M2_FAIL_DISPATCH
-    jmp .fail
-.fail_timeout:  mov edi, M2_FAIL_TIMEOUT
-    jmp .fail
-.fail_magic:    mov edi, M2_FAIL_MAGIC
 .fail:
-    ; \LLMFAIL.DAT gets the failure code; the marker gets the value we read
-    ; back from GPU memory (0 if the kernel never wrote it).
-    push rdi
-    mov rsi, [amd_m2_result]
+    mov rsi, [amd_gpuvm_fail_va]      ; the VA that could not be mapped, if any
     call amd_boot_failval
-    mov rsi, [amd_m2_result]
-    mov edi, 0x8F9
-    call amd_boot_marker_val
-    pop rdi
     xor eax, eax
 .out:
     add rsp, 64
@@ -317,10 +269,96 @@ api amd_m2_smoke
     pop rbx
     ret
 
+; ----------------------------------------------------------------------------
+; amd_m2_run() -> eax = 1 gate met / 0 failed
+; Dispatches the prepared kernel, waits for completion and checks the value the
+; GPU wrote. Leaves it in [amd_m2_result] either way.
+; ----------------------------------------------------------------------------
+api amd_m2_run
+    push rbx
+    mov rbx, [amd_m2_kernel_obj_va]
+    test rbx, rbx
+    jz .fail_notprep
+
+    mov rdi, rbx                      ; kernel_object
+    mov rsi, [amd_m2_karg_va]         ; kernarg address
+    mov rdx, [amd_m2_comp_va]         ; completion signal address
+    mov ecx, 1                        ; grid_x
+    mov r8d, 1                        ; wg_x
+    call amd_kernel_dispatch
+    test eax, eax
+    jz .fail_dispatch
+
+    mov rdi, [amd_m2_comp_va]
+    mov esi, 1
+    mov edx, 4000000                  ; bounded, ~4M polls
+    call amd_m2_wait
+    test eax, eax
+    jz .fail_timeout
+
+    mov rax, [amd_m2_res_va]
+    mov rbx, [rax]
+    mov [amd_m2_result], rbx
+    mov rcx, AMD_M2_MAGIC_LO
+    cmp ebx, ecx
+    jne .fail_magic
+    mov rcx, AMD_M2_MAGIC_HI
+    shr rbx, 32
+    cmp ebx, ecx
+    jne .fail_magic
+
+    ; gate met
+    mov rsi, [amd_m2_result]
+    mov edi, 0x8F9
+    call amd_boot_marker_val
+    mov eax, 1
+    jmp .out
+
+.fail_notprep:  mov edi, M2_FAIL_NOT_PREPD
+    jmp .fail
+.fail_dispatch: mov edi, M2_FAIL_DISPATCH
+    jmp .fail
+.fail_timeout:  mov edi, M2_FAIL_TIMEOUT
+    jmp .fail
+.fail_magic:    mov edi, M2_FAIL_MAGIC
+.fail:
+    push rdi
+    mov rsi, [amd_m2_result]
+    call amd_boot_failval
+    mov rsi, [amd_m2_result]
+    mov edi, 0x8F9
+    call amd_boot_marker_val
+    pop rdi
+    xor eax, eax
+.out:
+    pop rbx
+    ret
+
+; ----------------------------------------------------------------------------
+; amd_m2_smoke(rdi = desc, rsi = image, rdx = len) -> eax = 1 gate met
+; Convenience: prepare then run. The board path calls these separately so a
+; failure names its phase.
+; ----------------------------------------------------------------------------
+api amd_m2_smoke
+    push rdi
+    push rsi
+    push rdx
+    call amd_m2_prepare
+    test eax, eax
+    jz .out
+    call amd_m2_run
+.out:
+    pop rdx
+    pop rsi
+    pop rdi
+    ret
+
+; ----------------------------------------------------------------------------
 ; amd_m2_wait(rdi = completion cpu ptr, rsi = target, rdx = iterations)
-;   -> eax = 1 signalled / 0 timeout. Driven here rather than by
-;   driver_wait_u64, which has no timeout and also samples the HUD.
-amd_m2_wait:
+;   -> eax = 1 signalled / 0 timeout
+; Own loop rather than driver_wait_u64, which has no timeout and samples the HUD.
+; ----------------------------------------------------------------------------
+api amd_m2_wait
     xor eax, eax
 .loop:
     test rdx, rdx
