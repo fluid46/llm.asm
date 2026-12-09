@@ -519,38 +519,50 @@ _start:
     lea rdi, [sim_fw_rlc]
     mov esi, 0x0d
     call sim_mk_fw
+    lea rdi, [sim_fw_sdma0]
+    mov esi, 0x34
+    call sim_mk_fw
+    lea rdi, [sim_fw_sdma1]
+    mov esi, 0x34
+    call sim_mk_fw
 
     ; context: PSP mode (bit2) + 40 CU (bit0)
     lea rdi, [bringup_ctx]
     xor eax, eax
-    mov ecx, 152 / 8
+    mov ecx, BC_SIZE / 8
     rep stosq
     lea rax, [bringup_ctx]
     lea rdx, [sim_fw_pfp]
-    mov [rax+0], rdx
-    mov qword [rax+8], 0x200
+    mov [rax+BC_PFP_PTR], rdx
+    mov qword [rax+BC_PFP_LEN], 0x200
     lea rdx, [sim_fw_me]
-    mov [rax+16], rdx
-    mov qword [rax+24], 0x200
+    mov [rax+BC_ME_PTR], rdx
+    mov qword [rax+BC_ME_LEN], 0x200
     lea rdx, [sim_fw_ce]
-    mov [rax+32], rdx
-    mov qword [rax+40], 0x200
+    mov [rax+BC_CE_PTR], rdx
+    mov qword [rax+BC_CE_LEN], 0x200
     lea rdx, [sim_fw_mec]
-    mov [rax+48], rdx
-    mov qword [rax+56], 0x200
+    mov [rax+BC_MEC_PTR], rdx
+    mov qword [rax+BC_MEC_LEN], 0x200
     lea rdx, [sim_fw_rlc]
-    mov [rax+64], rdx
-    mov qword [rax+72], 0x200
+    mov [rax+BC_RLC_PTR], rdx
+    mov qword [rax+BC_RLC_LEN], 0x200
+    lea rdx, [sim_fw_sdma0]
+    mov [rax+BC_SDMA0_PTR], rdx
+    mov qword [rax+BC_SDMA0_LEN], 0x200
+    lea rdx, [sim_fw_sdma1]
+    mov [rax+BC_SDMA1_PTR], rdx
+    mov qword [rax+BC_SDMA1_LEN], 0x200
     lea rdx, [sim_mqd]
-    mov [rax+80], rdx
-    mov qword [rax+88], 0x2000
-    mov qword [rax+96], 0x4000
-    mov dword [rax+104], 4096
-    mov qword [rax+112], 0x8000
-    mov qword [rax+120], 0x9000
-    mov qword [rax+128], 0xa000
-    mov dword [rax+136], 1 | 4              ; 40 CU + PSP mode
-    mov dword [rax+140], 8
+    mov [rax+BC_MQD_CPU], rdx
+    mov qword [rax+BC_MQD_VA], 0x2000
+    mov qword [rax+BC_RING_VA], 0x4000
+    mov dword [rax+BC_RING_SIZE], 4096
+    mov qword [rax+BC_EOP_VA], 0x8000
+    mov qword [rax+BC_RPTR_VA], 0x9000
+    mov qword [rax+BC_PDB_VA], 0xa000
+    mov dword [rax+BC_FLAGS], 1 | 4
+    mov dword [rax+BC_MAX_CONTEXTS], 8
 
     lea rdi, [sim_str_hdr]
     call sim_puts
@@ -659,7 +671,9 @@ sim_fw_me:        resb 0x200
 sim_fw_ce:        resb 0x200
 sim_fw_mec:       resb 0x200
 sim_fw_rlc:       resb 0x200
-bringup_ctx:      resb 152
+sim_fw_sdma0:     resb 0x200
+sim_fw_sdma1:     resb 0x200
+bringup_ctx:      resb 192
 ; driver state normally from state.inc / amd_psp state
 amd_bar0:         resq 1
 amd_cu_info:      resb 32

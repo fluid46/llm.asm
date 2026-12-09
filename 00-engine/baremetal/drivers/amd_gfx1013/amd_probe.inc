@@ -100,9 +100,9 @@ api amd_build_ctx
     push r13
     mov r12, rdi                     ; container
     mov r13, rsi                     ; ctx
-    xor ebx, ebx                     ; id = 0..4 -> pfp,me,ce,mec,rlc
+    xor ebx, ebx                     ; id 0..6 -> pfp,me,ce,mec,rlc,sdma,sdma1
 .ids:
-    cmp ebx, 5
+    cmp ebx, 7
     jae .done
     mov rdi, r12
     mov esi, ebx

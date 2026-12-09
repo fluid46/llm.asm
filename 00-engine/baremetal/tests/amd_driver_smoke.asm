@@ -1188,7 +1188,7 @@ walk_out:           resq 3
 jt_data:            resd 4
 hqd_block:          resd 56
 mqd_buf:            resb 2048
-bringup_ctx:        resb 160
+bringup_ctx:        resb 192
 fw_pfp:             resb 0x200
 fw_me:              resb 0x200
 fw_ce:              resb 0x200

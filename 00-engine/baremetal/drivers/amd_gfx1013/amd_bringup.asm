@@ -47,6 +47,8 @@
 %define AMD_PSP_FW_CE      3
 %define AMD_PSP_FW_MEC     4
 %define AMD_PSP_FW_MEC_ME1 5
+%define AMD_PSP_FW_SDMA0   9
+%define AMD_PSP_FW_SDMA1   10
 
 ; Load one IP image into the PSP TMR (GFX_CMD_ID_LOAD_IP_FW). amd_psp_load_cur
 ; selects the section from the image's firmware header.
@@ -84,17 +86,21 @@
 %define BC_MEC_LEN       56
 %define BC_RLC_PTR       64
 %define BC_RLC_LEN       72
-%define BC_MQD_CPU       80
-%define BC_MQD_VA        88
-%define BC_RING_VA       96
-%define BC_RING_SIZE     104   ; u32
-%define BC_EOP_VA        112
-%define BC_RPTR_VA       120
-%define BC_PDB_VA        128
-%define BC_FLAGS         136   ; u32, bit0 = enable 40 CU
-%define BC_MAX_CONTEXTS  140   ; u32
-%define BC_GUVM_DESC     144   ; qword ptr to amd_gpuvm_desc (0 = skip mapping)
-%define BC_SIZE          152
+%define BC_SDMA0_PTR     80
+%define BC_SDMA0_LEN     88
+%define BC_SDMA1_PTR     96
+%define BC_SDMA1_LEN     104
+%define BC_MQD_CPU       112
+%define BC_MQD_VA        120
+%define BC_RING_VA       128
+%define BC_RING_SIZE     136   ; u32
+%define BC_EOP_VA        144
+%define BC_RPTR_VA       152
+%define BC_PDB_VA        160
+%define BC_FLAGS         168   ; u32, bit0 = enable 40 CU
+%define BC_MAX_CONTEXTS  172   ; u32
+%define BC_GUVM_DESC     176   ; qword ptr to amd_gpuvm_desc (0 = skip mapping)
+%define BC_SIZE          184
 
 ; parsed firmware header fields (amd_fw_parse output)
 %define FW_UCODE_VERSION 16
@@ -257,6 +263,8 @@ api amd_gpu_bringup
     call amd_boot_marker
     mov edi, 5
     call amd_reg_dump
+    PSP_LOAD BC_SDMA0_PTR, BC_SDMA0_LEN, AMD_PSP_FW_SDMA0, 0
+    PSP_LOAD BC_SDMA1_PTR, BC_SDMA1_LEN, AMD_PSP_FW_SDMA1, 0
     PSP_LOAD BC_CE_PTR,  BC_CE_LEN,  AMD_PSP_FW_CE,      0
     PSP_LOAD BC_PFP_PTR, BC_PFP_LEN, AMD_PSP_FW_PFP,     0
     PSP_LOAD BC_ME_PTR,  BC_ME_LEN,  AMD_PSP_FW_ME,      0
