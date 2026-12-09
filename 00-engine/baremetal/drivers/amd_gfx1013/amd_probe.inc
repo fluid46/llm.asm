@@ -769,10 +769,13 @@ api amd_early_init
     mov edi, 0xE4
     call amd_boot_marker
 
-    ; 4. bring-up pool: 512 KiB from boot services
+    ; 4. bring-up pool. 12 MiB: 256 KiB of GPUVM page tables plus 8 MiB of
+    ; queue structures. driver_alloc reserves a 2 MiB-aligned *size* for GTT
+    ; allocations, so a 512 KiB pool made every queue allocation fail (it
+    ; returned 0 for MQD/ring/EOP/rptr - found by tests/amd_driver_smoke).
     xor edi, edi
     mov esi, 2
-    mov edx, 128
+    mov edx, 3072                     ; 12 MiB
     lea rcx, [amd_pool_pa]
     boot_call 40
     test rax, rax
@@ -787,12 +790,12 @@ api amd_early_init
     mov qword [amd_gpuvm_desc+40], 0
     lea rdi, [amd_gpuvm_desc]
     call amd_gpuvm_init
-    ; queue pool = second 256 KiB
+    ; queue pool = the 8 MiB after the page tables
     mov rax, [amd_pool_pa]
     add rax, 0x40000
     mov [m2_vram_base], rax
     mov [m2_vram_cur], rax
-    add rax, 0x40000
+    add rax, 0x800000                 ; 8 MiB of queue structures
     mov [m2_vram_limit], rax
     jmp .bringup
 .nopool:

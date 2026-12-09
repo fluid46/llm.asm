@@ -500,10 +500,16 @@ api amd_gpu_bringup
     mov rcx, [r12+rax+8]
     test rcx, rcx
     jz .fwnext
+    ; amd_boot_marker clobbers the caller-saved registers, so the VA (rsi) and
+    ; the length (rcx) for map_range must be preserved across it.
     push rdi
+    push rsi
+    push rcx
     mov edi, 0x8c1                   ; marker: mapping firmware id %1
     add edi, r13d
     call amd_boot_marker
+    pop rcx
+    pop rsi
     pop rdi
     mov rdi, [r12+BC_GUVM_DESC]
     mov rdx, rsi

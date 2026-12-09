@@ -323,16 +323,35 @@ sim_psp_engine:
 ; amd_alloc_low / _aligned hand out the harness's low pool so PSP buffers are
 ; distinct, real memory the engine can read.
 ; ---------------------------------------------------------------------------
+; The real amd_boot_marker does ESP file I/O and only preserves rbx and
+; r12-r15, so every caller-saved register comes back clobbered. These stubs
+; reproduce that: a call site that keeps a live value in rsi/rcx/rdx/rax/rdi
+; across a marker is a bug, and it shows up here instead of on the board.
 amd_boot_marker:
     mov [sim_marker], edi
+    mov edi, 0xdeadbeef
+    mov esi, 0xdeadbeef
+    mov ecx, 0xdeadbeef
+    mov edx, 0xdeadbeef
+    mov eax, 0xdeadbeef
     ret
 amd_boot_marker_val:
     mov [sim_marker], edi
     mov [sim_marker_val], rsi
+    mov edi, 0xdeadbeef
+    mov esi, 0xdeadbeef
+    mov ecx, 0xdeadbeef
+    mov edx, 0xdeadbeef
+    mov eax, 0xdeadbeef
     ret
 amd_boot_failval:
     mov [sim_marker], edi
     mov [sim_marker_val], rsi
+    mov edi, 0xdeadbeef
+    mov esi, 0xdeadbeef
+    mov ecx, 0xdeadbeef
+    mov edx, 0xdeadbeef
+    mov eax, 0xdeadbeef
     ret
 amd_reg_dump:
     ret

@@ -70,6 +70,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_queue_pool
     call test_pfn_mask
     call test_dispatch
     call test_kern_lookup
@@ -808,6 +809,43 @@ test_bringup:
 
 
 ; ---------------------------------------------------------------------------
+; 2j2. Queue-structure allocations must succeed in the bring-up pool.
+; Regression: the pool was 512 KiB, but driver_alloc reserves a 2 MiB-aligned
+; size for GTT allocations, so MQD/ring/EOP/rptr all came back 0 on the board
+; (found by this test; the pool is now 12 MiB: 256 KiB tables + 8 MiB queues).
+; ---------------------------------------------------------------------------
+test_queue_pool:
+    mov qword [m2_vram_base], 0x10000000
+    mov qword [m2_vram_cur],  0x10000000
+    mov qword [m2_vram_limit], 0x10800000   ; 8 MiB, as the board now has
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    test rax, rax
+    jz .fail
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    test rax, rax
+    jz .fail
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    test rax, rax
+    jz .fail
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    test rax, rax
+    jz .fail
+    ret
+.fail:
+    lea rdi, [msg_qpool]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2k. PTE PFN mask: bits 12..47 must survive assembly.
 ; This NASM build truncates large hex literals (`mov r, 0x0000fffffffff000`
 ; becomes a sign-extended 0xfffffffffffff000), which silently forced bits 44+
@@ -1205,7 +1243,8 @@ msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
-msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip pa=", 0
+msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
+msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_pfnw:     db "FAIL: PTE PFN mask / walk returned 0", 10, 0
 msg_mapfail:   db "FAIL: amd_gpuvm_map returned 0", 10, 0
 msg_disp:     db "FAIL: amd_kernel_dispatch", 10, 0
