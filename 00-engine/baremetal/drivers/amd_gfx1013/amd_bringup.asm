@@ -483,13 +483,16 @@ api amd_gpu_bringup
     jz .fail10
 
     ; ---- 10b: identity-map firmware + queue memory (if a desc was supplied) ----
+    ; Distinct failure code (0x14) and per-step markers: these were previously
+    ; indistinguishable from a CP-enable failure, which is how a stage-10 report
+    ; hid a GPUVM mapping failure for two cycles.
     mov rdi, [r12+BC_GUVM_DESC]
     test rdi, rdi
     jz .nomap
     ; firmware blobs: map identity (VA == PA == blob pointer)
     mov r13d, 0
 .fwmap:
-    cmp r13d, 5
+    cmp r13d, 7                        ; the container carries 7 blobs now
     jae .qmap
     mov eax, r13d
     shl eax, 4                        ; ptr at id*16, len at id*16+8
@@ -497,12 +500,17 @@ api amd_gpu_bringup
     mov rcx, [r12+rax+8]
     test rcx, rcx
     jz .fwnext
+    push rdi
+    mov edi, 0x8c1                   ; marker: mapping firmware id %1
+    add edi, r13d
+    call amd_boot_marker
+    pop rdi
     mov rdi, [r12+BC_GUVM_DESC]
     mov rdx, rsi
     xor r8d, r8d
     call amd_gpuvm_map_range          ; firmware lives in system memory
     test eax, eax
-    jz .fail10
+    jz .fail_map
 .fwnext:
     inc r13d
     jmp .fwmap
@@ -515,7 +523,7 @@ api amd_gpu_bringup
     mov r8d, 0
     call amd_gpuvm_map_range
     test eax, eax
-    jz .fail10
+    jz .fail_map
     mov rdi, [r12+BC_GUVM_DESC]
     mov rsi, [r12+BC_RING_VA]
     mov rdx, rsi
@@ -523,7 +531,7 @@ api amd_gpu_bringup
     mov r8d, 0
     call amd_gpuvm_map_range
     test eax, eax
-    jz .fail10
+    jz .fail_map
     mov rdi, [r12+BC_GUVM_DESC]
     mov rsi, [r12+BC_EOP_VA]
     mov rdx, rsi
@@ -531,7 +539,7 @@ api amd_gpu_bringup
     mov r8d, 0
     call amd_gpuvm_map_range
     test eax, eax
-    jz .fail10
+    jz .fail_map
     mov rdi, [r12+BC_GUVM_DESC]
     mov rsi, [r12+BC_RPTR_VA]
     mov rdx, rsi
@@ -539,7 +547,7 @@ api amd_gpu_bringup
     mov r8d, 0
     call amd_gpuvm_map_range
     test eax, eax
-    jz .fail10
+    jz .fail_map
 .nomap:
     ; ---- 11: GPUVM attach (vmid 0) ----
     push rdi
@@ -620,6 +628,7 @@ api amd_gpu_bringup
 .fail8:  mov eax, 8
     jmp .out
 .fail10: mov eax, 10
+.fail_map:  mov eax, 0x14
     jmp .out
 .fail11: mov eax, 11
     jmp .out
