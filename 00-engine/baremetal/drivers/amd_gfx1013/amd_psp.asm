@@ -480,8 +480,12 @@ amd_psp_load_cur:
     pop rdi
 
     ; source = blob + ucode_offset (+ jt_offset*4 for the jump table)
+    ; ucode_offset is a DWORD at +24; +28 is ucode_crc, so it must be read 32-bit.
+    ; A 64-bit add pulls the CRC into the high half and the source pointer goes
+    ; far out of range (this faulted the first LOAD_IP_FW).
     mov rsi, [amd_psp_req_ptr]
-    add rsi, [rsp+AMD_FW_UCODE_OFFSET]
+    mov ecx, [rsp+AMD_FW_UCODE_OFFSET]
+    add rsi, rcx
     mov eax, [amd_psp_req_mode]
     cmp eax, 2
     jne .src0

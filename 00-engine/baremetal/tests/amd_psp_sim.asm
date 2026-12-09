@@ -463,6 +463,8 @@ sim_mk_fw:                             ; rdi = blob, esi = ucode_version
     mov [rdi+0x10], esi
     mov dword [rdi+0x14], 0x40
     mov dword [rdi+0x18], 0x100
+    mov dword [rdi+0x1c], 0x76a26100    ; non-zero crc: a 64-bit read of the
+                                             ; dword at +24 must not pick it up
     mov dword [rdi+0x20], 0x20
     mov dword [rdi+0x24], 0
     mov dword [rdi+0x28], 4
