@@ -58,6 +58,7 @@ api amd_fw_parse
     mov rdi, r12
     xor eax, eax
     mov ecx, AMD_FW_OUT_SIZE / 4
+    cld
     rep stosd
     pop rdi
 

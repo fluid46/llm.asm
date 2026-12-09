@@ -261,6 +261,7 @@ api amd_psp_clear_cmd
     push rdi
     xor eax, eax
     mov ecx, AMD_PSP_CMD_BUF_SIZE / 8
+    cld
     rep stosq
     pop rdi
     ret
@@ -505,7 +506,17 @@ amd_psp_load_cur:
     mov rdi, [amd_psp_fwcopy_ptr]
     add ecx, 3
     shr ecx, 2
-    rep movsd
+    push rsi
+    push rdi
+    push rcx
+    mov rsi, rdi
+    mov edi, 0x8f1                   ; marker: destination pointer (payload)
+    call amd_boot_marker_val
+    pop rcx
+    pop rdi
+    pop rsi
+    cld                              ; EFI calls may leave DF set: rep movsd must
+    rep movsd                        ; run forward or it faults off both ends
     push rdi
     mov edi, 0x8ed                    ; marker: image copied to the fw buffer
     call amd_boot_marker
