@@ -672,11 +672,13 @@ test_aql:
     jnz .fail
 
     ; --- submit advances the write pointer ---
+    ; The argument is a dword offset; the hardware field counts 64-byte AQL
+    ; packets (KFD wptr_shift = 4 for AQL), so 0x40 dwords -> 4 packets.
     mov esi, 0x40
     call amd_aql_submit
     lea r12, [fake_bar0]
     mov eax, AMD_CP_HQD_PQ_WPTR_LO_REG
-    cmp dword [r12+rax*4], 0x40
+    cmp dword [r12+rax*4], 4
     jne .fail
     mov eax, AMD_CP_HQD_PQ_WPTR_HI_REG
     cmp dword [r12+rax*4], 0

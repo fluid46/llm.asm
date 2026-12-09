@@ -225,10 +225,18 @@ api amd_aql_setup
 ; ----------------------------------------------------------------------------
 ; amd_aql_submit(esi = write pointer in dwords) -> eax = 1
 ; Advance CP_HQD_PQ_WPTR_LO/HI so the CP fetches new AQL packets.
+;
+; UNITS: for an AQL queue the hardware write pointer counts 64-byte packets, not
+; dwords - KFD's load_mqd passes wptr_shift = 4 for KFD_QUEUE_FORMAT_AQL and 0
+; for PM4 ("AQL write pointer counts in 64B packets, PM4/CP counts in dwords").
+; Our ring offset is a dword offset, so shift right by 4 before writing it.
+; Getting this wrong tells the CP the queue is many packets ahead of where it
+; really is, so it never sees the dispatched packet.
 ; ----------------------------------------------------------------------------
 api amd_aql_submit
     push r12
     mov r12d, esi
+    shr r12d, 4                      ; dwords -> 64-byte AQL packets
     mov esi, r12d
     mov edi, AMD_CP_HQD_PQ_WPTR_LO_REG
     call amd_wreg32

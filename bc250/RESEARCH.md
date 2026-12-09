@@ -153,6 +153,15 @@ if AQL:
 so a 4096-byte AQL ring is `0x500 | 9 | ...AQL bits`. Note `RPTR_BLOCK_SIZE` is
 **5**, not 9 - an earlier note here had those two fields swapped.
 
+**Write-pointer units (fixed 2026-12-09).** For an AQL queue the hardware write
+pointer counts **64-byte packets**, not dwords: KFD's `load_mqd` passes
+`wptr_shift = 4` for `KFD_QUEUE_FORMAT_AQL` and 0 for PM4 ("AQL write pointer
+counts in 64B packets, PM4/CP counts in dwords"). `amd_aql_submit` takes a dword
+offset and now shifts right by 4 before writing `CP_HQD_PQ_WPTR_LO`, so one
+64-byte dispatch packet advances the field by 1. Writing the dword offset
+instead would tell the CP the queue was many packets ahead of where it really is,
+so it would never fetch the packet.
+
 Then: `amd_hqd_load(mqd + 0x200, queue_mask)` to push the window into the HQD,
 and invalidate the queue's VMID via `amd_vm_invalidate`.
 
