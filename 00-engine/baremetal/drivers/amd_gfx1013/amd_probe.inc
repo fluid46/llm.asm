@@ -910,6 +910,27 @@ api amd_early_init
     mov edi, [amd_bringup_stage]
     or edi, 0xF000
     call amd_boot_marker
+
+    ; ---- M2 gate (opt-in, \LLMM2): one AQL kernel + CPU readback ----
+    ; Runs only after a clean bring-up (stage 0). amd_m2_smoke leaves its own
+    ; evidence: marker 0x8f9 carries the value read back from GPU memory, and
+    ; \LLMFAIL.DAT carries a failure code if it did not get that far. It is
+    ; deliberately last so its markers are the ones left on the ESP.
+    cmp dword [amd_bringup_stage], 0
+    jne .no_m2
+    lea rdi, [amd_m2_flag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .no_m2
+    mov rax, [amd_kern_ptr]
+    test rax, rax
+    jz .no_m2
+    lea rdi, [amd_gpuvm_desc]
+    mov rsi, [amd_kern_ptr]
+    mov rdx, [amd_kern_len]
+    call amd_m2_smoke
+.no_m2:
+
     ; log the resulting stage code
     movzx eax, byte [amd_dbg_ascii+0]
     mov al, [amd_bringup_stage]

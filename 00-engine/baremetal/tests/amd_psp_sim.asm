@@ -725,6 +725,9 @@ hud_wait_busy:    resq 1
 hud_wait_tot:     resq 1
 amd_gpuvm_desc:   resq 6
 amd_gpuvm_fail_va: resq 1
+amd_m2_result:      resq 1
+amd_m2_res_va:      resq 1
+amd_m2_comp_va:     resq 1
 ; PSP driver state (the names amd_psp.asm / amd_bringup.asm reference)
 amd_psp_fence_seq:    resd 1
 amd_psp_low_base:     resq 1

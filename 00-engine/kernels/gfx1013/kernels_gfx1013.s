@@ -262,6 +262,29 @@ k_gemv_q8_0:
 	.size	k_gemv_q8_0, .-k_gemv_q8_0
 
 ; ----------------------------------------------------------------------------
+; k_smoke(out_va u64)
+;   The M2 gate kernel: write a 64-bit magic to *out_va and stop. One argument,
+;   no LDS, no scratch, no loop - the smallest program that proves the queue,
+;   the GPUVM mapping, the kernarg path and the completion signal all work.
+;   Magic "BC250@M2" laid out little-endian = 0x324D403035324342.
+; grid = 1, block = 1.
+; ----------------------------------------------------------------------------
+	.globl	k_smoke
+	.p2align 8
+	.type	k_smoke,@function
+k_smoke:
+	s_load_dwordx2	s[4:5], s[0:1], 0x00      ; out_va
+	s_waitcnt	lgkmcnt(0)
+	s_mov_b32	s6, 0x35324342              ; magic low  ("BC25")
+	s_mov_b32	s7, 0x324d4030              ; magic high ("0@M2")
+	v_mov_b32	v0, 0                       ; byte offset
+	v_mov_b32	v1, s6
+	v_mov_b32	v2, s7
+	global_store_dwordx2	v0, v[1:2], s[4:5]
+	s_endpgm
+	.size	k_smoke, .-k_smoke
+
+; ----------------------------------------------------------------------------
 ; Kernel descriptors (.rodata). LLVM fills compute_pgm_rsrc{1,2,3} and the
 ; entry-byte-offset; pack.py validates entry == code - desc.
 ; ----------------------------------------------------------------------------
@@ -349,4 +372,25 @@ k_gemv_q8_0:
 		.amdhsa_system_vgpr_workitem_id 1
 		.amdhsa_next_free_vgpr 8
 		.amdhsa_next_free_sgpr 24
+	.end_amdhsa_kernel
+
+	.amdhsa_kernel k_smoke
+		.amdhsa_group_segment_fixed_size 0
+		.amdhsa_private_segment_fixed_size 0
+		.amdhsa_kernarg_size 0x08
+		.amdhsa_user_sgpr_count 2
+		.amdhsa_user_sgpr_private_segment_buffer 0
+		.amdhsa_user_sgpr_dispatch_ptr 0
+		.amdhsa_user_sgpr_queue_ptr 0
+		.amdhsa_user_sgpr_kernarg_segment_ptr 1
+		.amdhsa_user_sgpr_dispatch_id 0
+		.amdhsa_user_sgpr_flat_scratch_init 0
+		.amdhsa_user_sgpr_private_segment_size 0
+		.amdhsa_system_sgpr_workgroup_id_x 1
+		.amdhsa_system_sgpr_workgroup_id_y 0
+		.amdhsa_system_sgpr_workgroup_id_z 0
+		.amdhsa_system_sgpr_workgroup_info 0
+		.amdhsa_system_vgpr_workitem_id 1
+		.amdhsa_next_free_vgpr 3
+		.amdhsa_next_free_sgpr 12
 	.end_amdhsa_kernel

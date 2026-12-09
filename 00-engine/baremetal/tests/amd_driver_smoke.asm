@@ -33,6 +33,7 @@ section .text
 %include "drivers/amd_gfx1013/amd_psp.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
+%include "drivers/amd_gfx1013/amd_m2.asm"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
 
 ; Host stubs for loader-only symbols the driver calls. The ESP boot marker has no
@@ -70,6 +71,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_kern_find
     call test_sh_mem
     call test_mqd_offsets
     call test_queue_pool
@@ -930,6 +932,82 @@ test_queue_pool:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2j0. GFXK kernel lookup by name (used by the M2 gate to find k_smoke's
+; descriptor). Index-based lookup was rejected: repacking must not be able to
+; silently dispatch the wrong kernel.
+; ---------------------------------------------------------------------------
+test_kern_find:
+    lea rdi, [gfxk_img]
+    mov dword [rdi+0],  0x4b584647     ; 'GFXK'
+    mov dword [rdi+4],  1
+    mov dword [rdi+8],  2              ; count
+    ; entry 0: dummy
+    mov dword [rdi+0x10], 0x40         ; name_off
+    mov dword [rdi+0x14], 0x100        ; desc_off
+    mov dword [rdi+0x18], 0x200
+    mov dword [rdi+0x1c], 0x10
+    ; entry 1: the one we look for
+    mov dword [rdi+0x20], 0x46         ; name_off
+    mov dword [rdi+0x24], 0x140        ; desc_off
+    mov dword [rdi+0x28], 0x300
+    mov dword [rdi+0x2c], 0x20
+    ; names
+    lea rbx, [gfxk_img+0x40]
+    lea rcx, [str_dummy]
+    call strcopy
+    lea rbx, [gfxk_img+0x46]
+    lea rcx, [str_ksmoke]
+    call strcopy
+    ; find k_smoke -> entry 1
+    lea rdi, [gfxk_img]
+    lea rsi, [str_ksmoke]
+    lea rdx, [kernfind_out]
+    call amd_kern_find
+    test eax, eax
+    jz .fail
+    cmp dword [kernfind_out+0], 0x140
+    jne .fail
+    cmp dword [kernfind_out+4], 0x300
+    jne .fail
+    cmp dword [kernfind_out+8], 0x20
+    jne .fail
+    ; find dummy -> entry 0
+    lea rdi, [gfxk_img]
+    lea rsi, [str_dummy]
+    lea rdx, [kernfind_out]
+    call amd_kern_find
+    test eax, eax
+    jz .fail
+    cmp dword [kernfind_out+0], 0x100
+    jne .fail
+    ; an absent name must not match
+    lea rdi, [gfxk_img]
+    lea rsi, [str_absent]
+    lea rdx, [kernfind_out]
+    call amd_kern_find
+    test eax, eax
+    jnz .fail
+    ret
+.fail:
+    lea rdi, [msg_kfind]
+    call print
+    inc dword [failures]
+    ret
+
+; strcopy(rbx = dst, rcx = src) copies including the NUL
+strcopy:
+    push rax
+.l:
+    mov al, [rcx]
+    mov [rbx], al
+    inc rbx
+    inc rcx
+    test al, al
+    jnz .l
+    pop rax
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2j3. Shader memory model: SH_MEM_CONFIG/BASES for the dispatch VMID.
 ; amdgpu programs these for every VMID before any dispatch; without them the
 ; shader engine keeps the reset address/prefetch mode.
@@ -1369,6 +1447,10 @@ msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
 msg_shmem:    db "FAIL: amd_sh_mem_init", 10, 0
+msg_kfind:    db "FAIL: amd_kern_find", 10, 0
+str_dummy:    db "dummy", 0
+str_ksmoke:   db "k_smoke", 0
+str_absent:   db "nope", 0
 msg_mqd:      db "FAIL: MQD offsets drifted from v10_structs.h", 10, 0
 msg_pfnw:     db "FAIL: PTE PFN mask / walk returned 0", 10, 0
 msg_mapfail:   db "FAIL: amd_gpuvm_map returned 0", 10, 0
@@ -1399,6 +1481,9 @@ hud_wait_busy:      resq 1
 hud_wait_tot:       resq 1
 amd_gpuvm_desc:     resq 6
 amd_gpuvm_fail_va: resq 1
+amd_m2_result:      resq 1
+amd_m2_res_va:      resq 1
+amd_m2_comp_va:     resq 1
 
 alignb 4096
 fake_bar0:          resb 0x60000
@@ -1430,6 +1515,8 @@ pfn_out:            resq 3
 pfn_step:           resd 2
 jt_data:            resd 4
 hqd_block:          resd 56
+gfxk_img:           resb 0x100
+kernfind_out:       resd 3
 mqd_buf:            resb 2048
 bringup_ctx:        resb 192
 fw_pfp:             resb 0x200

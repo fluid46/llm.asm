@@ -543,6 +543,7 @@ check_model:
 %include "drivers/amd_gfx1013/amd_lowmem.asm"
 %include "drivers/amd_gfx1013/amd_vm.asm"
 %include "drivers/amd_gfx1013/amd_aql.asm"
+%include "drivers/amd_gfx1013/amd_m2.asm"
 %include "drivers/amd_gfx1013/amd_bringup.asm"
 %include "drivers/amd_gfx1013/amd_dbg.inc"
 %include "drivers/amd_gfx1013/amd_probe.inc"
