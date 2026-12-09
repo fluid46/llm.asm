@@ -11,7 +11,7 @@ the VRAM number is hardware-adjusted (16 GB shared on the BC-250).
 | G1 | **Boots via UEFI, zero OS / Ring 0** | `BOOTX64.EFI`, ExitBootServices, private GDT/IDT/CR3 | 🟡 AMD `BOOTX64_AMD.EFI` builds (PE32+); boots to probe/TUI with payload staging stubbed. Not yet run on hardware. |
 | G2 | **Full model inference on the GPU** | Qwen3.5-35B-A3B Q4_K_M, 194–226 tok/s | ❌ blocked on the rest of GPU init (`TODO` P0) + real payload staging |
 | G3 | Live 1280x800 GOP framebuffer with TUI | shared UI code | ❌ not yet exercised on AMD |
-| G4 | Model memory within budget | 22398/24576 MiB VRAM | 🟡 target = GTT pool, ~13–14 GiB usable |
+| G4 | Model memory within budget | 22398/24576 MiB VRAM | 🟡 target ~13–14 GiB of the shared 16 GB. **Note:** with amdgpu defaults the GPU can address only ~512 MiB (the `gart_size` default); the 13–14 GiB target assumes a raised `gart_size` under Linux, and in bare metal a GPUVM window we size ourselves. See `ARCHITECTURE.md` §5. |
 
 ## Final gates (after initial)
 

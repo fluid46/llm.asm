@@ -29,6 +29,36 @@ has `bc250_cc_write_mode=0`, so the driver does not republish the CC value into
 its enumeration and `max_cu_per_sh` stays at the harvested 6. **Resolving this on
 silicon is a P0 experiment** (`TODO.md`); do not assume 40 CU until measured.
 
+## 0b. Memory model: the four numbers (verified 2026-12-09, from amdgpu source)
+
+"16 GB shared GDDR6, and the OS sees 512 MiB VRAM + ~7.4 GiB GTT" is a misleading
+summary: it makes the driver's defaults look like hardware limits. There are four
+distinct numbers on this board, and only the first is hardware.
+
+| # | number | on this board | source | changeable |
+|---|---|---|---|---|
+| 1 | physical memory | 16 GB GDDR6, one shared pool (UMA APU - "VRAM" and "system RAM" are the same chips) | hardware | no |
+| 2 | RAM the OS sees | `MemTotal 15 566 640 kB` (~14.85 GiB) | firmware/PSP reservations plus the UMA carve-out, subtracted from the same DRAM | BIOS |
+| 3 | "VRAM" | 512 MiB | **the UMA split in BIOS** - set to 512M on this board | BIOS setting |
+| 4a | GTT *pool* | 7600 MiB (`N of GTT memory ready`) | `amdgpu.gttsize = -1` -> `ttm_tt_pages_limit()` = **half of total RAM** (amdgpu_ttm.c) | `amdgpu.gttsize=<MB>` |
+| 4b | GART *aperture* | 512 MiB (`GART: 512M 0x0 - 0x1FFFFFFF`) | `amdgpu.gart_size = -1` -> gfx10 default `512ULL << 20` (gmc_v10_0_sw_init, `default:` case for GC 10.1.x) | `amdgpu.gart_size=<MB>` |
+
+**The number that matters is 4b, not 4a.** `amdgpu_gtt_mgr_init()` sizes its DRM
+allocator as `(gart_size >> PAGE_SHIFT) - 2*AMDGPU_GTT_MAX_TRANSFER_SIZE`, i.e.
+**~511.5 MiB**, while the resource manager is merely *accounted* for 7600 MiB. So
+with stock defaults the GPU can address about half a gigabyte of system memory,
+not seven gigabytes. Anything that claims ~13 GiB of GTT on this board is running
+with a raised `gart_size` (the community ROCm setups also raise
+`ttm.pages_limit`), not on defaults.
+
+**What this means for the bare-metal port.** We build the page tables
+(`amd_gpuvm.asm`), so the GPU-visible window is whatever we map, sized from the
+loader's memory map - the 512 MiB figure does not bind us. The ~512 MiB ceiling
+that bit us with the PSP is the *firmware's* GART aperture (hence
+`amd_lowmem.asm` placing PSP-visible buffers below 512 MiB); our own GPUVM
+mappings are limited only by the page tables we build and the RAM we have.
+Bandwidth (~350 GB/s) is **(R)** community-reported; we have not measured it.
+
 ## 1. Evidence table
 
 | # | Discovery | Author / project | Implementation | Requirements | Limitations | Verified | Reusable by LLM.ASM |

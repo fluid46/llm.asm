@@ -131,14 +131,33 @@ loader or a Linux DRM device.
 
 ## 5. Memory management (BC-250 specifics)
 
-- There is effectively **no dedicated VRAM**: `amdgpu` reports 512 MiB VRAM and
-  ~7600 MiB GTT. Model weights must live in **GTT** (shared GDDR6).
+- **One shared 16 GB GDDR6 pool.** "VRAM" and "system RAM" are the same chips;
+  the split is a BIOS/ driver choice, not hardware partitioning. The board
+  reports `MemTotal 15 566 640 kB` (~14.85 GiB) because firmware reserves and the
+  UMA frame buffer are carved out of the same DRAM.
+- The three GPU-side numbers are **all policy, and all overridable** - do not
+  read them as the hardware's limits:
+
+  | number | value here | set by |
+  |---|---|---|
+  | "VRAM" | 512 MiB | the **UMA split in BIOS** (chosen as 512M on this board) |
+  | GTT *pool* | 7600 MiB (the `N of GTT memory ready` log line) | `amdgpu.gttsize=-1` -> `ttm_tt_pages_limit()` = **half of RAM** |
+  | GART *aperture* | 512 MiB | `amdgpu.gart_size=-1` -> gfx10 default `512 << 20` (gmc_v10_0_sw_init) |
+
+  `amdgpu_gtt_mgr_init` builds its allocator over `gart_size - 512 KiB`, so with
+  defaults the GPU can address only ~511.5 MiB of that 7.6 GiB pool. Raising
+  `amdgpu.gart_size` (MB) is what makes a large GTT window real.
+- **For the bare-metal driver this is a design input, not a constraint.** We
+  build the page tables (`amd_gpuvm.asm`), so the GPU-visible window is whatever
+  we map, sized from the loader's memory map. The ~512 MiB ceiling we hit with
+  the PSP is the *firmware's* GART aperture (why `amd_lowmem.asm` places PSP
+  buffers below 512 MiB); it does not bound our own GPUVM mappings.
 - `driver_alloc` has two paths: coherent CPU+GPU sysmem (identity-mapped,
   page-aligned) and a GTT/VRAM bump allocator (2 MiB-aligned).
 - `amd_gpuvm.asm` provides page tables for GPU VAs; the arena is a contiguous
   CPU block that is also GPU-visible; page 0 is the root (PDB0).
-- Outstanding: the real GTT aperture size must be derived from the loader's
-  memory map (Phase 4) rather than a default.
+- Outstanding: pick and document the GPU-visible window size the loader will
+  offer (Phase 4/6), and make `driver_alloc` allocate against it.
 
 ## 6. Important interfaces
 
