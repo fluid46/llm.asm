@@ -8,9 +8,13 @@
 #   make verify     -> disassemble and assert each kernel ends in s_endpgm
 #   make clean
 
-LLVM_MC   ?= llvm-mc
-LD_LLD    ?= ld.lld
-OBJDUMP   ?= llvm-objdump
+# Distro packages often install only the versioned binaries (llvm-mc-18,
+# ld.lld-18, llvm-objdump-18). Probe unversioned first, then the newest numbered
+# one, so `make` works on a stock Ubuntu runner without wrapping the toolchain.
+pick = $(firstword $(foreach c,$(1),$(if $(shell command -v $(c) 2>/dev/null),$(c))))
+LLVM_MC   ?= $(call pick,llvm-mc,llvm-mc-20,llvm-mc-19,llvm-mc-18,llvm-mc-17)
+LD_LLD    ?= $(call pick,ld.lld,ld.lld-20,ld.lld-19,ld.lld-18,ld.lld-17)
+OBJDUMP   ?= $(call pick,llvm-objdump,llvm-objdump-20,llvm-objdump-19,llvm-objdump-18,llvm-objdump-17)
 PYTHON    ?= python3
 TRIPLE    ?= amdgcn-amd-amdhsa
 MCPU      ?= gfx1013

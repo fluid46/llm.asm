@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # bc250-gfx1013 is the AMD BC-250 port branch on the fork; it carries the AMD
+    # driver, so it must be exercised here too.
+    branches: [main, bc250-gfx1013]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -60,6 +62,36 @@ jobs:
         run: make fuzz FUZZ_SECONDS=30
 
   # Pure toolchain check: every phase assembles and links. No model needed.
+  # AMD gfx1013 (BC-250) host tests. Everything here runs against a synthetic
+  # BAR5 with no GPU and no board: the driver logic, the PSP/RLC bring-up
+  # simulator, the register-offset audit, the UEFI image build and the native
+  # gfx1013 kernel pack. These are the guards for the twelve defects found in the
+  # 2026-12-09 audit (MQD offsets, AQL write-pointer units, PTE aperture, ...).
+  amd:
+    name: AMD gfx1013 host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm binutils clang lld llvm
+      - name: Driver smoke test and PSP/RLC bring-up simulator
+        working-directory: 00-engine/baremetal
+        run: make amd-tests TARGET=amd-gfx1013
+      - name: Register offset audit (skips cleanly without the AMDGPU headers)
+        working-directory: 00-engine/baremetal
+        run: python3 -B tests/reg_offsets.py
+      - name: Build the AMD UEFI image
+        working-directory: 00-engine/baremetal
+        run: make amd-efi TARGET=amd-gfx1013
+      - name: Assemble and verify the gfx1013 kernel pack
+        working-directory: 00-engine/kernels/gfx1013
+        run: |
+          make
+          make verify
+
   build:
     name: build (all phases)
     runs-on: ubuntu-latest
