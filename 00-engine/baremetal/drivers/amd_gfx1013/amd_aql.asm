@@ -204,6 +204,9 @@ api amd_aql_setup
     xor esi, esi                      ; queue mask 0 (no wptr poller)
     xor edx, edx                      ; doorbell_en = 0
     call amd_hqd_load
+    test eax, eax
+    jz .fail                          ; previously ignored: a failed HQD load
+                                      ; was masked by the invalidate's return
     ; flush the queue's VMID translations
     mov esi, r12d
     call amd_vm_invalidate
