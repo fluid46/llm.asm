@@ -99,6 +99,7 @@ amd_dbg_handle_count: dq 0
 amd_dbg_proto:      dw 0
 amd_dbg_frame:      times 1600 db 0
 amd_gpuvm_desc:     times 48 db 0
+amd_gpuvm_fail_va:   dq 0
 %macro boot_call 1
     xor eax, eax
 %endmacro

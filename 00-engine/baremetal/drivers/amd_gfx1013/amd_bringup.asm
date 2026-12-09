@@ -628,7 +628,15 @@ api amd_gpu_bringup
 .fail8:  mov eax, 8
     jmp .out
 .fail10: mov eax, 10
-.fail_map:  mov eax, 0x14
+.fail_map:
+    ; Report the exact failing VA as the marker payload (this is the last write,
+    ; so it survives on the ESP): it names the mapping that could not be made.
+    push rax
+    mov rsi, [amd_gpuvm_fail_va]
+    mov edi, 0x8c9
+    call amd_boot_marker_val
+    pop rax
+    mov eax, 0x14
     jmp .out
 .fail11: mov eax, 11
     jmp .out

@@ -1164,6 +1164,7 @@ hud_pstate_num:     resd 1
 hud_wait_busy:      resq 1
 hud_wait_tot:       resq 1
 amd_gpuvm_desc:     resq 6
+amd_gpuvm_fail_va: resq 1
 
 alignb 4096
 fake_bar0:          resb 0x60000

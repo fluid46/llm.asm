@@ -175,6 +175,7 @@ api amd_gpuvm_map
     mov eax, 1
     jmp .out
 .bad:
+    mov [amd_gpuvm_fail_va], r12
     xor eax, eax
 .out:
     pop r15
@@ -275,6 +276,7 @@ api amd_gpuvm_map_range
     mov eax, 1
     jmp .out
 .bad:
+    mov [amd_gpuvm_fail_va], r12        ; record why/where the mapping failed
     xor eax, eax
 .out:
     pop r15

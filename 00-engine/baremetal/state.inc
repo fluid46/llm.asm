@@ -128,6 +128,7 @@ amd_dbg_proto:      resw 1
 amd_dbg_frame:      resb 1600
 amd_enable_cus:     resd 1
 amd_gpuvm_desc:     resq 6
+amd_gpuvm_fail_va: resq 1
 amd_usable_fb_size: resq 1
 amd_aql_ring_base:  resq 1
 amd_aql_doorbell:   resq 1
