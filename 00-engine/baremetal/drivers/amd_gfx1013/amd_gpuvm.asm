@@ -175,8 +175,19 @@ api amd_gpuvm_map
     sub ecx, 9
     jmp .level
 .leaf:
-    cmp qword [rbp], 0
+    ; Idempotent mapping. Two firmware images in one container can share a 4 KiB
+    ; page (our page-granular map covers ceil(len/4096) pages from the aligned
+    ; VA), and the second call used to fail the whole bring-up on a leaf that was
+    ; already correct. Accept an identical entry as a no-op; reject only a
+    ; conflicting one, which is a real bug worth failing on.
+    mov rax, [rbp]
+    test rax, rax
+    jz .store
+    cmp rax, r10
     jne .bad
+    mov eax, 1
+    jmp .out
+.store:
     mov [rbp], r10
     mov eax, 1
     jmp .out

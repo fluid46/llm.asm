@@ -70,6 +70,7 @@ _start:
     call test_hqd_load
     call test_aql
     call test_bringup
+    call test_bringup_mapped
     call test_map_range
     call test_kern_find
     call test_m2_prepare
@@ -933,6 +934,250 @@ test_queue_pool:
     ret
 
 ; ---------------------------------------------------------------------------
+; 2h2. Full bring-up WITH the GPUVM descriptor, i.e. stages 10b (identity-map of
+; firmware + queue memory), 11 (GPUVM attach) and 12 (AQL queue) actually run.
+; The plain test_bringup leaves BC_GUVM_DESC = 0 and therefore skips 10b - which
+; is precisely the stage that fails on the board (0x14), so this path had no
+; host coverage at all.
+; ---------------------------------------------------------------------------
+test_bringup_mapped:
+    lea rdi, [fw_pfp]
+    mov esi, 0x94
+    call mk_fw
+    lea rdi, [fw_me]
+    mov esi, 0x63
+    call mk_fw
+    lea rdi, [fw_ce]
+    mov esi, 0x25
+    call mk_fw
+    lea rdi, [fw_mec]
+    mov esi, 0x90
+    call mk_fw
+    lea rdi, [fw_rlc]
+    mov esi, 0x0d
+    call mk_fw
+
+    ; a 9 MiB pool for the queue structures (driver_alloc reserves 2 MiB each)
+    lea rax, [m2_pool]
+    add rax, 0x1fffff
+    and rax, -0x200000
+    mov [m2_vram_base], rax
+    mov [m2_vram_cur], rax
+    add rax, 0x900000
+    mov [m2_vram_limit], rax
+
+    ; page-table arena
+    lea rax, [m2_arena]
+    mov [m2_desc+0], rax
+    mov [m2_desc+8], rax
+    mov qword [m2_desc+16], 16
+    mov qword [m2_desc+24], 0
+    lea rdi, [m2_desc]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+
+    ; fake BAR5: IC-invalidate complete, TLB ack set, CP idle
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CP_STAT
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_RLC_RLCS_BOOTLOAD_STATUS
+    mov dword [rbx+rax*4], 0x80000000
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    mov eax, AMD_MM_CP_PFP_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    mov eax, AMD_MM_CP_ME_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    mov eax, AMD_MM_CP_CE_IC_OP_CNTL
+    mov dword [rbx+rax*4], 2
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+
+    ; context
+    lea rdi, [bringup_ctx]
+    xor eax, eax
+    mov ecx, BC_SIZE / 8
+    rep stosq
+    lea rax, [bringup_ctx]
+    lea rdx, [fw_pfp]
+    mov [rax+BC_PFP_PTR], rdx
+    mov qword [rax+BC_PFP_LEN], 0x200
+    lea rdx, [fw_me]
+    mov [rax+BC_ME_PTR], rdx
+    mov qword [rax+BC_ME_LEN], 0x200
+    lea rdx, [fw_ce]
+    mov [rax+BC_CE_PTR], rdx
+    mov qword [rax+BC_CE_LEN], 0x200
+    lea rdx, [fw_mec]
+    mov [rax+BC_MEC_PTR], rdx
+    mov qword [rax+BC_MEC_LEN], 0x200
+    lea rdx, [fw_rlc]
+    mov [rax+BC_RLC_PTR], rdx
+    mov qword [rax+BC_RLC_LEN], 0x200
+
+    ; queue structures straight from the pool
+    mov qword [rax+BC_GUVM_DESC], 0
+    lea rdx, [m2_desc]
+    mov [rax+BC_GUVM_DESC], rdx
+    lea rdi, [m2_desc]
+    mov qword [rdi+16], 16
+    ; PDB = the arena root
+    mov rcx, [m2_desc+8]
+    mov [rax+BC_PDB_VA], rcx
+
+    mov dword [rax+BC_FLAGS], 1
+    mov dword [rax+BC_MAX_CONTEXTS], 8
+
+    ; allocate the four queue buffers exactly as the loader does
+    push rax
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    pop rdx
+    test rax, rax
+    jz .fail
+    mov [rdx+BC_MQD_CPU], rax
+    mov [rdx+BC_MQD_VA], rax
+    mov qword [rdx+BC_EOP_VA], 0
+    mov qword [rdx+BC_RPTR_VA], 0
+    mov qword [rdx+BC_RING_VA], 0
+
+    push rdx
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    pop rdx
+    test rax, rax
+    jz .fail
+    mov [rdx+BC_RING_VA], rax
+    mov dword [rdx+BC_RING_SIZE], 4096
+
+    push rdx
+    mov rdi, 2048
+    xor esi, esi
+    call driver_alloc
+    pop rdx
+    test rax, rax
+    jz .fail
+    mov [rdx+BC_EOP_VA], rax
+
+    push rdx
+    mov rdi, 4096
+    xor esi, esi
+    call driver_alloc
+    pop rdx
+    test rax, rax
+    jz .fail
+    mov [rdx+BC_RPTR_VA], rax
+
+    mov rdi, rdx
+    call amd_gpu_bringup
+    test eax, eax
+    jz .mapped_ok
+    ; report the stage (save it first: print clobbers eax)
+    mov ebx, eax
+    lea rdi, [msg_bcmap]
+    call print
+    mov esi, ebx
+    call print_hex2
+    ; which mapping failed (amd_gpuvm_fail_va)
+    mov ebx, [amd_gpuvm_fail_va]
+    mov esi, ebx
+    call print_hex2
+    mov esi, ebx
+    shr esi, 16
+    and esi, 0xffff
+    call print_hex2
+    lea rdi, [msg_nl2]
+    call print
+    inc dword [failures]
+    ret
+
+.mapped_ok:
+    ; the queue VAs must translate to themselves under our own page table
+    lea rax, [bringup_ctx]
+    mov r14, rax
+    xor r13d, r13d
+.walkq:
+    cmp r13d, 4
+    jae .walks_ok
+    mov eax, r13d
+    cmp eax, 0
+    jne .not_mqd
+    mov rsi, [r14+BC_MQD_VA]
+    jmp .have_va
+.not_mqd:
+    cmp eax, 1
+    jne .not_ring
+    mov rsi, [r14+BC_RING_VA]
+    jmp .have_va
+.not_ring:
+    cmp eax, 2
+    jne .not_eop
+    mov rsi, [r14+BC_EOP_VA]
+    jmp .have_va
+.not_eop:
+    mov rsi, [r14+BC_RPTR_VA]
+.have_va:
+    lea rdi, [m2_desc]
+    lea rdx, [walk_out]
+    call amd_gpuvm_walk
+    test eax, eax
+    jz .fail
+    mov rax, [walk_out]
+    lea rcx, [bringup_ctx]
+    cmp r13d, 0
+    jne .w1
+    cmp rax, [rcx+BC_MQD_VA]
+    jne .fail
+    jmp .wnext
+.w1:
+    cmp r13d, 1
+    jne .w2
+    cmp rax, [rcx+BC_RING_VA]
+    jne .fail
+    jmp .wnext
+.w2:
+    cmp r13d, 2
+    jne .w3
+    cmp rax, [rcx+BC_EOP_VA]
+    jne .fail
+    jmp .wnext
+.w3:
+    cmp rax, [rcx+BC_RPTR_VA]
+    jne .fail
+.wnext:
+    inc r13d
+    jmp .walkq
+.walks_ok:
+    ; GPUVM context 0 attached with the reference control value
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_CONTEXT0_CNTL
+    mov edx, 0x007ffe01
+    cmp [rbx+rax*4], edx
+    jne .fail
+    ; the HQD was loaded: CP_HQD_ACTIVE must be 1 (written last)
+    mov eax, AMD_CP_HQD_ACTIVE
+    cmp dword [rbx+rax*4], 1
+    jne .fail
+    ; and CP_HQD_PQ_BASE_LO must hold ring_va >> 8
+    lea rcx, [bringup_ctx]
+    mov rdx, [rcx+BC_RING_VA]
+    shr rdx, 8
+    mov eax, (AMD_GC_BASE_DW + 0x1fb1)   ; CP_HQD_PQ_BASE
+    cmp dword [rbx+rax*4], edx
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_bcmap]
+    call print
+    lea rdi, [msg_bcstate]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 2j00. M2 prepare phase: allocate + copy + map the kernel image, kernarg,
 ; result and completion buffers, program SH_MEM, resolve the descriptor and
 ; fill the kernarg. This is the half of the M2 gate that failed on hardware at
@@ -1393,10 +1638,23 @@ test_gpuvm:
     test eax, eax
     jz .fail
 
-    ; remapping the same VA must fail
+    ; remapping the same VA with the SAME PA is a no-op, not an error: two
+    ; firmware images in one container can share a 4 KiB page, and the mapping
+    ; is already correct.
     lea rdi, [gpuvm_desc]
     mov rsi, 0x00001000
     mov rdx, 0x40000000
+    mov ecx, 12
+    mov r8d, 1
+    call amd_gpuvm_map
+    test eax, eax
+    jz .fail
+
+    ; remapping the same VA with a DIFFERENT PA must fail - that is a real
+    ; conflict and would silently move a live mapping
+    lea rdi, [gpuvm_desc]
+    mov rsi, 0x00001000
+    mov rdx, 0x70000000
     mov ecx, 12
     mov r8d, 1
     call amd_gpuvm_map
@@ -1543,6 +1801,7 @@ msg_hqd:      db "FAIL: amd_hqd_load", 10, 0
 msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
+msg_bcmap:    db "FAIL: bringup(mapped) stage=", 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
 msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip", 10, 0
 msg_qpool:    db "FAIL: queue allocations failed in the bring-up pool", 10, 0
