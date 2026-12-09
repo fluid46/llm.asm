@@ -118,7 +118,7 @@ half-initialised GPU.
 | | |
 |---|---|
 | ESP | `\LLMSTOP11` present; nothing else changed |
-| deploy | `BOOTX64_AMD.EFI` `214dbf0c…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `953ecdfa…` |
+| deploy | `BOOTX64_AMD.EFI` `9d04a0c4…`, `AMD_FW.BIN` unchanged, `KERNELS.BIN` `953ecdfa…` |
 | expect | marker `0xf06b` (`0x6b` = stopped after stage 11), fast return (~30–45 s) |
 | meaning | GPUVM map of firmware + queue structures **and** `GCVM_CONTEXT0` attach both succeeded |
 
