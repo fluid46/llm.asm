@@ -213,26 +213,85 @@ api amd_boot_marker
 
 
 ; ----------------------------------------------------------------------------
-; amd_watchdog_arm(edi = seconds) -> eax = 1 armed / 0 unsupported
-; EFI SetWatchdogTimer (BootServices +0x100). A wedged MMIO read stalls the CPU
-; with no software timeout possible, so the platform watchdog is the only way an
-; unattended bring-up cycle recovers by itself. 0 disarms.
 ; ----------------------------------------------------------------------------
+; amd_watchdog_arm(edi = seconds) -> eax = 1 armed / 0 failed
+; The platform SetWatchdogTimer is a NO-OP on this board (a wedged MMIO read
+; stayed wedged for minutes), so the recovery watchdog is the FCH TCO, which is
+; Southbridge-side and independent of the stalled GPU bus.
+; Verified on the board: 1022:780b rev 0x16 => SB800 TCO layout, MMIO base
+; 0xfed80b00 (read from PM index 0x48; also ACPI-MMIO 0xfed80000 + 0xb00).
+;   PM index/data 0xCD6/0xCD7, WDT_CONTROL = base+0x00, WDT_COUNT = base+0x04
+;   START_STOP=bit0, TRIGGER=bit7, DISABLED=bit3
+;   bit2 is the timeout action: 0 = reset (Linux default action=0 and
+;   efibootguard both CLEAR it), 1 = power off. We clear it so a wedge resets.
+; edi=0 disarms (clear START_STOP).
+; ----------------------------------------------------------------------------
+%define AMD_TCO_BASE      0xfed80b00
+%define AMD_TCO_PM_INDEX  0x0cd6
+%define AMD_TCO_PM_DATA   0x0cd7
+
 api amd_watchdog_arm
+    push rbx
+    push r12
+    mov r12d, edi                    ; seconds (0 = disarm)
+
+    ; platform watchdog first (harmless no-op here)
     mov rax, [bs]
     mov rax, [rax+0x100]
     test rax, rax
-    jz .unsup
-    xor esi, esi                 ; WatchdogCode 0 = reset via reset system
-    xor edx, edx                 ; DataSize
-    xor ecx, ecx                 ; WatchdogData
+    jz .tco
+    xor esi, esi                     ; WatchdogCode
+    xor edx, edx                     ; DataSize
+    xor ecx, ecx                     ; WatchdogData
     call efi_call
-    test rax, rax
-    js .unsup
+
+.tco:
+    test r12d, r12d
+    jz .disarm
+
+    ; PM 0x4C |= 0x3 : 1-second timeout resolution
+    mov al, 0x4c
+    mov dx, AMD_TCO_PM_INDEX
+    out dx, al
+    mov dx, AMD_TCO_PM_DATA
+    in al, dx
+    or al, 0x03
+    out dx, al
+
+    ; PM 0x48 = (v & ~0x2) | 0x1 : clear watchdog-disable, enable TCO decode
+    mov al, 0x48
+    mov dx, AMD_TCO_PM_INDEX
+    out dx, al
+    mov dx, AMD_TCO_PM_DATA
+    in al, dx
+    and al, 0xfd
+    or al, 0x01
+    out dx, al
+
+    mov rdx, AMD_TCO_BASE
+    mov eax, [rdx]
+    and eax, 0xfffffffb              ; action = reset (clear bit 2)
+    mov [rdx], eax
+    mov eax, r12d
+    mov [rdx+4], eax                 ; count = seconds
+    mov eax, [rdx]
+    or eax, 0x01                     ; START_STOP
+    mov [rdx], eax
+    or eax, 0x80                     ; TRIGGER (must be a distinct write)
+    mov [rdx], eax
     mov eax, 1
-    ret
-.unsup:
-    xor eax, eax
+    jmp .out
+
+.disarm:
+    mov rdx, AMD_TCO_BASE
+    mov eax, [rdx]
+    and eax, 0xfffffffe              ; clear START_STOP
+    mov [rdx], eax
+    mov eax, 1
+    jmp .out
+.out:
+    pop r12
+    pop rbx
     ret
 
 ; ----------------------------------------------------------------------------

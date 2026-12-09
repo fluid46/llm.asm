@@ -250,8 +250,13 @@ api amd_gpu_bringup
     ; CP_ME, CP_MEC1, CP_MEC1_JT, CP_MEC2, CP_MEC2_JT, RLC_G. This board's
     ; AMD_FW.BIN has no SDMA entry in the context and no mec2, so the CP chain
     ; plus RLC_G is what we send (SDMA is not needed for the RLC).
-    mov edi, 0x8b8                   ; marker: about to issue LOAD_IP_FW
+    ; Marker 0x8c9 (not 0x8b8, which the TMR result marker also uses) so a
+    ; wedge here is not confused with a TMR fence timeout. Dump tag 5 captures
+    ; the mailbox state after SETUP_TMR, before the first image.
+    mov edi, 0x8c9                   ; marker: about to issue LOAD_IP_FW
     call amd_boot_marker
+    mov edi, 5
+    call amd_reg_dump
     PSP_LOAD BC_CE_PTR,  BC_CE_LEN,  AMD_PSP_FW_CE,      0
     PSP_LOAD BC_PFP_PTR, BC_PFP_LEN, AMD_PSP_FW_PFP,     0
     PSP_LOAD BC_ME_PTR,  BC_ME_LEN,  AMD_PSP_FW_ME,      0
