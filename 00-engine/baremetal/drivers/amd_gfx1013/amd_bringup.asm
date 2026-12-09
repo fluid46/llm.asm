@@ -477,6 +477,12 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail8
 
+    ; Evidence for the one-shot: with the CP/MEC microcode now written by us, is
+    ; the MEC block alive? This dump is safe (ME0/global registers, no ME1
+    ; selection). \LLMR7.DAT is the pre-M2 state.
+    mov edi, 7
+    call amd_reg_dump
+
 .s9:
     ; ---- 9: CP max context ----
     push rdi

@@ -334,6 +334,11 @@ api amd_m2_run
     mov edi, 0x8F9
     call amd_boot_marker_val
     pop rdi
+    ; Marker before the dump: reading CP_HQD_* with ME1 selected hangs the bus
+    ; when the MEC has no microcode, so if the board wedges here the last marker
+    ; is 0x8fa and we know the prior failval is the real verdict.
+    mov edi, 0x8FA
+    call amd_boot_marker
     call amd_m2_dump_hqd
     xor eax, eax
     jmp .out
