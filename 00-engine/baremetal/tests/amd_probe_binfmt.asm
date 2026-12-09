@@ -74,6 +74,8 @@ amd_bringup_ctx:    times 192 db 0
 amd_bringup_stage:  dd 0
 amd_early_done:     dd 0
 amd_fb_bar:         dq 0
+amd_psp_fwcopy_ptr:   dq 0
+amd_psp_fwcopy_gpuva: dq 0
 amd_psp_fence_seq:  dd 0
 amd_psp_req_ptr:    dq 0
 amd_psp_req_len:    dq 0

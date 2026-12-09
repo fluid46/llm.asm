@@ -502,6 +502,11 @@ _start:
     ; low pool
     lea rax, [sim_low_pool]
     mov [sim_low_cur], rax
+    ; amd_fb_bar is only used as (amd_fb_bar + 16M), so offset it to land the
+    ; simulated VRAM firmware buffer on a real host buffer.
+    lea rax, [sim_vram]
+    sub rax, 0x01000000
+    mov [amd_fb_bar], rax
 
     ; firmware blobs
     lea rdi, [sim_fw_pfp]
@@ -666,6 +671,7 @@ failures:         resd 1
 sim_bar5:         resb 0x60000
 sim_low_pool:     resb 0x1000000
 sim_mqd:          resb 2048
+sim_vram:         resb 0x100000
 sim_fw_pfp:       resb 0x200
 sim_fw_me:        resb 0x200
 sim_fw_ce:        resb 0x200
@@ -683,6 +689,7 @@ amd_aql_ring_base: resq 1
 amd_aql_doorbell: resq 1
 amd_aql_wptr:     resq 1
 gpu_bar0:         resq 1
+amd_fb_bar:       resq 1
 m1_usable_fb:     resq 1
 m2_vram_base:     resq 1
 m2_vram_cur:      resq 1
@@ -705,3 +712,4 @@ amd_psp_req_type:     resd 1
 amd_psp_req_mode:     resd 1
 amd_psp_tmr_ptr:      resq 1
 amd_psp_fwcopy_ptr:   resq 1
+amd_psp_fwcopy_gpuva: resq 1

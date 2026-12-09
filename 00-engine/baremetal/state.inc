@@ -107,6 +107,7 @@ amd_psp_req_type:   resd 1
 amd_psp_req_mode:   resd 1
 amd_psp_tmr_ptr:    resq 1
 amd_psp_fwcopy_ptr: resq 1
+amd_psp_fwcopy_gpuva: resq 1
 reserve_align 4096
 amd_psp_ring_buf:   resb 0x1000      ; PSP GPCOM ring (page aligned)
 amd_psp_cmd_buf:    resb 0x400       ; struct psp_gfx_cmd_resp (page aligned)

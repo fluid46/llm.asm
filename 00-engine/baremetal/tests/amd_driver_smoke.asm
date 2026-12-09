@@ -1154,6 +1154,7 @@ amd_aql_ring_base:  resq 1
 amd_aql_doorbell:   resq 1
 amd_aql_wptr:       resq 1
 gpu_bar0:           resq 1
+amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1
 m2_vram_base:       resq 1
 m2_vram_cur:        resq 1
@@ -1182,6 +1183,7 @@ amd_psp_req_mode:   resd 1
 amd_psp_fw_flag_name: dw 0,0
 amd_psp_tmr_ptr:    resq 1
 amd_psp_fwcopy_ptr: resq 1
+amd_psp_fwcopy_gpuva: resq 1
 gpu_arena:          resb 8*4096
 gpuvm_desc:         resq 6
 walk_out:           resq 3

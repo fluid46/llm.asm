@@ -507,7 +507,7 @@ amd_psp_load_cur:
     mov esi, r13d
     mov rdx, r14
     mov rcx, r15
-    mov r8, [amd_psp_fwcopy_ptr]
+    mov r8, [amd_psp_fwcopy_gpuva]
     mov r10d, [amd_psp_req_type]
     call amd_psp_load_ip_fw
     jmp .out
