@@ -84,7 +84,13 @@ amd_limine_guid:
     dw 0x1756
     dw 0x4978
     db 0x9c, 0x8c, 0x86, 0xfb, 0x89, 0x98, 0xb4, 0xea
-amd_lastboot_value: db `CachyOS/linux-cachyos-bc250`,0
+; Point Limine at the AMDGPU-FREE entry, not the normal one. After a wedge the
+; TCO resets the SoC with the GPU half-initialised, and amdgpu's probe hangs the
+; kernel on that state (the same "host stops answering on bind" the akandr
+; rebind-recovery logs describe) - which turns a recoverable wedge into a machine
+; that needs a physical power cycle. Booting with amdgpu blacklisted always comes
+; up; the operator can reboot into the normal entry afterwards.
+amd_lastboot_value: db `Linux-no-amdgpu`,0
 amd_lastboot_len:   equ $ - amd_lastboot_value
 
 amd_regdump_tab:
