@@ -228,6 +228,40 @@ The expected failure mode if it is bounded: `LOAD_IP_FW`-style silence on the
 mapping, or the kernel writing nothing (completion fires, magic absent), which
 `amd_m2_run` already reports as `M2_FAIL_MAGIC` with the observed value.
 
+## 4c. The GPUVM capacity ceiling - what really limits "use the whole card"
+
+`amd_gpuvm.asm` emits **4 KiB leaves only** (the 2 MiB block path was noted as
+"deliberately not emitted yet"). That silently caps how much of the 16 GB the GPU
+can ever address:
+
+| scheme | pages of page table for 16 GiB | max addressable with the current 64-page arena |
+|---|---|---|
+| 4 KiB leaves (today) | ~8192 L3 tables + interior | **~120 MiB** (60 L3 tables) |
+| 2 MiB blocks | 16 L2 tables + L0/L1/root = **19 pages** | ~61 GiB (so the whole card fits with room to spare) |
+
+So today's driver can map about **120 MiB** of GPU memory, not 16 GB. That is
+irrelevant to the M2 gate (image + kernarg + result + completion is ~5 pages) and
+to Cycle E (one page), but it is the single blocker for inference scale.
+
+Making blocks work is well-defined - the flags are verified from `amdgpu_vm.h`:
+
+* `AMDGPU_PTE_VALID/SYSTEM/SNOOPED/EXECUTABLE/READABLE/WRITEABLE` = bits 0,1,2,4,5,6
+  (we already have these exactly right);
+* `AMDGPU_PDE_PTE = 1 << 54` marks an entry as a leaf at **PDE** level, i.e. a
+  block, instead of a pointer to a child table;
+* `AMDGPU_PDE_BFS(9) = 9 << 59` is the block fragment size, written in the
+  **parent** (L1) entry, per `gmc_v10_0_get_vm_pde`'s `AMDGPU_VM_PDB1` branch;
+* that same function also clears `PDE_PTE` / sets `PTE_TF` at PDB0 when
+  `adev->gmc.translate_further` - needs checking against this asic before the
+  block path is trusted.
+
+Order of work: after M2 and Cycle E pass, add a 2 MiB-block path to
+`amd_gpuvm_map` (taken only when VA and PA are both 2 MiB aligned and the range
+covers a full block, so the queue structures keep using pages), grow the arena to
+what the loader's memory map allows, then re-run the M2 gate with a large
+allocation. Host tests can cover the block path fully: map 1 GiB, walk several
+addresses inside it, assert identity and the PTE count.
+
 ## 5. Risk controls
 
 - **One change per cycle**, and the bisect switch set one stage below the change.
