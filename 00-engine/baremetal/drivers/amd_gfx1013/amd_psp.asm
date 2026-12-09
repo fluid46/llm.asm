@@ -515,11 +515,35 @@ amd_psp_load_cur:
     pop rcx
     pop rdi
     pop rsi
+    ; every marker call must preserve rdi/rcx: the PSP submit path and this copy
+    ; both keep live values in them (this is what wedged the last two cycles:
+    ; amd_boot_marker* returns with rdi = the marker id, and rep movsd from
+    ; rdi=0x8f2 faults).
+    push rdi
+    push rcx
+    push rsi
+    mov edi, 0x8f2                   ; marker: source pointer (payload)
+    call amd_boot_marker_val
+    pop rsi
+    pop rcx
+    pop rdi
     cld                              ; EFI calls may leave DF set: rep movsd must
     rep movsd                        ; run forward or it faults off both ends
     push rdi
-    mov edi, 0x8ed                    ; marker: image copied to the fw buffer
+    push rsi
+    push rcx
+    mov edi, 0x8f3                   ; marker: image copy completed
     call amd_boot_marker
+    pop rcx
+    pop rsi
+    pop rdi
+    push rdi
+    push rsi
+    push rcx
+    mov edi, 0x8ed                   ; marker: image copied to the fw buffer
+    call amd_boot_marker
+    pop rcx
+    pop rsi
     pop rdi
 
     ; r9d = exact byte size for the command
