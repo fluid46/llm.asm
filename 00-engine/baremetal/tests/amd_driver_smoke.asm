@@ -70,6 +70,7 @@ _start:
     call test_aql
     call test_bringup
     call test_map_range
+    call test_pfn_mask
     call test_dispatch
     call test_kern_lookup
     call test_gpuvm
@@ -807,6 +808,71 @@ test_bringup:
 
 
 ; ---------------------------------------------------------------------------
+; 2k. PTE PFN mask: bits 12..47 must survive assembly.
+; This NASM build truncates large hex literals (`mov r, 0x0000fffffffff000`
+; becomes a sign-extended 0xfffffffffffff000), which silently forced bits 44+
+; to 1 and failed the board's GPUVM identity-map at stage 10b.
+; ---------------------------------------------------------------------------
+test_pfn_mask:
+    lea rax, [pfn_arena]
+    mov [desc2+0], rax
+    mov [desc2+8], rax
+    mov qword [desc2+16], 16
+    mov qword [desc2+24], 0
+    lea rdi, [desc2]
+    call amd_gpuvm_init
+    test eax, eax
+    jz .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00187a00000
+    mov rdx, 0x00187a00000
+    mov ecx, 12                  ; leaf shift
+    xor r8d, r8d                 ; vram aperture (identity: VA == PA)
+    call amd_gpuvm_map
+    test eax, eax
+    jz .fail
+    lea rdi, [desc2]
+    mov rsi, 0x00187a00000
+    lea rdx, [pfn_out]
+    call amd_gpuvm_walk
+    push rdi
+    push rsi
+    mov [pfn_walkrc], eax
+    test eax, eax
+    jz .fail
+    pop rsi
+    pop rdi
+    lea rax, [pfn_out]
+    mov rcx, [rax]
+    ; compare without a large immediate: this NASM truncates 0x187a00000 too
+    mov rax, 0x187a00000
+    cmp rcx, rax
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_pfn]
+    mov edi, [pfn_walkrc]
+    call print_hex2
+    lea rdi, [msg_nl2]
+    call print
+    lea rax, [pfn_out]
+    mov rbx, [rax]
+    mov esi, ebx
+    call print_hex2
+    mov esi, ebx
+    shr esi, 16
+    and esi, 0xffff
+    call print_hex2
+    mov esi, ebx
+    shr esi, 32
+    and esi, 0xffff
+    call print_hex2
+    lea rdi, [msg_nl2]
+    call print
+    inc dword [failures]
+    ret
+
+; ---------------------------------------------------------------------------
 ; 3b. GPUVM range mapping (identity)
 ; ---------------------------------------------------------------------------
 test_map_range:
@@ -1139,6 +1205,9 @@ msg_aql:      db "FAIL: amd_aql_*", 10, 0
 msg_bc:       db "FAIL: bringup stage=", 10, 0
 msg_bcstate:  db "FAIL: bringup state", 10, 0
 msg_range:    db "FAIL: amd_gpuvm_map_range", 10, 0
+msg_pfn:      db "FAIL: PTE PFN mask / map+walk round-trip pa=", 0
+msg_pfnw:     db "FAIL: PTE PFN mask / walk returned 0", 10, 0
+msg_mapfail:   db "FAIL: amd_gpuvm_map returned 0", 10, 0
 msg_disp:     db "FAIL: amd_kernel_dispatch", 10, 0
 msg_kern:     db "FAIL: amd_kern_lookup", 10, 0
 msg_gpuvm:    db "FAIL: amd_gpuvm map/walk", 10, 0
@@ -1189,6 +1258,12 @@ amd_psp_fwcopy_gpuva: resq 1
 gpu_arena:          resb 8*4096
 gpuvm_desc:         resq 6
 walk_out:           resq 3
+pfn_fail:           resd 2
+pfn_walkrc:         resd 2
+align 4096
+pfn_arena:          resb 16*4096
+pfn_out:            resq 3
+pfn_step:           resd 2
 jt_data:            resd 4
 hqd_block:          resd 56
 mqd_buf:            resb 2048

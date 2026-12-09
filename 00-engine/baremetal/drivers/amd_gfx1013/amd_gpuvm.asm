@@ -38,12 +38,20 @@
 %define AMD_PTE_WRITEABLE    (1 << 6)
 %define AMD_MTYPE_CC         2
 %define AMD_PTE_MTYPE_CC     (AMD_MTYPE_CC << 57)
-%define AMD_PTE_PFN_MASK     0x0000fffffffff000
 
-; AND with the PFN mask needs a register: 0x0000fffffffff000 does not fit a
+; NOTE ON THE PFN MASK: this NASM build silently truncates large hex literals.
+; `mov rdx, 0x0000fffffffff000` assembles to `movabs $0xfffffffff000` and then
+; sign-extends it to 0xfffffffffffff000 - bits 44..63 forced to 1 - so every
+; PA was masked into nonsense and the GPU page tables pointed nowhere. That is
+; what failed stage 10b on the board (failing VA 0x187a00000).
+; The mask is bits 12..47 = (2^48-1) & ~0xfff, written in decimal so NASM keeps
+; all of it. Do not "simplify" this back to hex.
+%define AMD_PTE_PFN_MASK_DEC 281474976706560
+
+; AND with the PFN mask needs a register: the value does not fit a
 ; sign-extended imm32, so `and r64, imm32` is illegal.
 %macro AMD_PFN_AND 2
-    mov %2, AMD_PTE_PFN_MASK
+    mov %2, AMD_PTE_PFN_MASK_DEC
     and %1, %2
 %endmacro
 
@@ -140,8 +148,7 @@ api amd_gpuvm_map
     mov rax, rdx
     shl rax, 12
     add rax, [rbx+8]                      ; child GPU PA
-    mov r9, AMD_PTE_PFN_MASK
-    and rax, r9
+    AMD_PFN_AND rax, r9
     or rax, AMD_PTE_VALID
     mov [rbp], rax
     ; zero the new child table; CPU pointer from the page index
@@ -160,8 +167,7 @@ api amd_gpuvm_map
     pop rdi
     jmp .descend
 .child:
-    mov r9, AMD_PTE_PFN_MASK
-    and rax, r9
+    AMD_PFN_AND rax, r9
     sub rax, [rbx+8]
     add rax, [rbx]                        ; child CPU ptr
     mov r11, rax
