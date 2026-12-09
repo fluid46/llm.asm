@@ -191,6 +191,43 @@ Decision tree:
 
 ---
 
+## 4b. Memory window: the number the project actually depends on
+
+The docs used to say the board exposes "512 MiB VRAM + ~7.4 GiB GTT", which reads
+like an ~8 GiB machine. It is not - see `RESEARCH.md` §0b. The four numbers are:
+16 GB shared GDDR6 (hardware); 15.5 GB of RAM to the OS; 512 MiB "VRAM" from the
+**BIOS UMA split**; 7600 MiB GTT *pool* because `amdgpu.gttsize=-1` means half of
+RAM; and a **512 MiB GART aperture** because `amdgpu.gart_size=-1` is the gfx10
+default. `amdgpu_gtt_mgr_init()` sizes its allocator from the aperture, so on
+stock defaults the GPU addresses ~511.5 MiB - the 7.6 GiB is accounting.
+
+**What matters for us:** we build the page tables, so our GPUVM window is our
+choice. The ~512 MiB ceiling we hit with the PSP is the *firmware's* GART (why
+`amd_lowmem.asm` keeps PSP buffers below it), not a limit on our mappings.
+
+But "we can map high memory" is an assumption, not a measurement. G4 (13-14 GiB
+of model memory) rests entirely on it, so it should be proven early, with the
+same one-kernel machinery as the M2 gate:
+
+### Cycle E - high-memory reachability (after M2 passes)
+
+1. Allocate a result buffer **above 512 MiB** - not through `amd_alloc_low`
+   (which is capped at the aperture), but through a plain `AllocatePages` whose
+   returned address is checked to be > `0x20000000`.
+2. Map it with our own GPUVM page table (`SYSTEM` aperture) at its own PA.
+3. Run `k_smoke` with that buffer as `out_va` and read it back on the CPU.
+4. Also do the same at the *top* of RAM (e.g. ~12 GiB in) to catch any address
+   decoder / aperture boundary the hardware imposes above 4 GiB.
+
+Pass means the GPU wrote the magic at an address the firmware's GART cannot reach,
+which is the evidence the memory budget gate needs. Fail means our GPUVM window is
+really bounded, and the model plan has to change - better to learn that with a
+9-instruction kernel than three phases later.
+
+The expected failure mode if it is bounded: `LOAD_IP_FW`-style silence on the
+mapping, or the kernel writing nothing (completion fires, magic absent), which
+`amd_m2_run` already reports as `M2_FAIL_MAGIC` with the observed value.
+
 ## 5. Risk controls
 
 - **One change per cycle**, and the bisect switch set one stage below the change.
