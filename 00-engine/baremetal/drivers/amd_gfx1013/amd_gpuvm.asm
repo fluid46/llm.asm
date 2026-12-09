@@ -9,7 +9,14 @@
 ; PTE/PDE bits (upstream amdgpu_vm.h, verified):
 ;   [0] V valid | [1] S system(RAM) | [2] SNOOPED(coherent) | [3] TMZ
 ;   [4] EXECUTABLE | [5] READABLE | [6] WRITEABLE
-;   [11:7] FRAG(fragment) | [51] PRT | [54] PDE_PTE | [59:57] MTYPE (CC=2,NC=0)
+;   [11:7] FRAG(fragment) | [51] PRT | [54] PDE_PTE | [58] NOALLOC
+;   [50:48] MTYPE on gfx10 (CC=2, NC=0, WC=1, UC=3)
+;
+; MTYPE POSITION MATTERS: amdgpu_vm.h has two encodings. AMDGPU_PTE_MTYPE_VG10
+; puts it at bit 57 (gfx9 and the legacy AMDGPU_PTE_DEFAULT_ATC macro), while
+; AMDGPU_PTE_MTYPE_NV10 puts it at bit 48 and is what gmc_v10_0 uses for this
+; asic. Using the VG10 position here left MTYPE at NC and, because 2 << 57 sets
+; bit 58, accidentally tagged every mapping AMDGPU_PTE_NOALLOC.
 ;   PFN = address bits [47:12].
 ;
 ; Descriptor (qwords):
@@ -37,19 +44,19 @@
 %define AMD_PTE_READABLE     (1 << 5)
 %define AMD_PTE_WRITEABLE    (1 << 6)
 %define AMD_MTYPE_CC         2
-%define AMD_PTE_MTYPE_CC     (AMD_MTYPE_CC << 57)
+%define AMD_PTE_MTYPE_CC     (AMD_MTYPE_CC << 48)   ; gfx10 NV10 encoding
 
-; NOTE ON THE PFN MASK: this NASM build silently truncates large hex literals.
-; `mov rdx, 0x0000fffffffff000` assembles to `movabs $0xfffffffff000` and then
-; sign-extends it to 0xfffffffffffff000 - bits 44..63 forced to 1 - so every
-; PA was masked into nonsense and the GPU page tables pointed nowhere. That is
-; what failed stage 10b on the board (failing VA 0x187a00000).
-; The mask is bits 12..47 = (2^48-1) & ~0xfff, written in decimal so NASM keeps
-; all of it. Do not "simplify" this back to hex.
+; The PFN field is PTE bits 12..47, so the mask is 0x0000fffffffff000
+; (== 0xfffffffff000; the leading zeros are not significant). It has to go
+; through a register because it does not fit a sign-extended imm32, and
+; `and r64, imm32` would sign-extend - so `and rdx, 0xfffffffff000` is not
+; expressible and NASM rejects it. The decimal form is used because it reads
+; unambiguously at 48 bits.
 %define AMD_PTE_PFN_MASK_DEC 281474976706560
-
-; AND with the PFN mask needs a register: the value does not fit a
-; sign-extended imm32, so `and r64, imm32` is illegal.
+;
+; (An earlier version of this comment claimed NASM truncated the hex literal.
+; It does not: `mov rdx, 0x0000fffffffff000` and the decimal form assemble to
+; the same 8 immediate bytes, verified by disassembling both.)
 %macro AMD_PFN_AND 2
     mov %2, AMD_PTE_PFN_MASK_DEC
     and %1, %2

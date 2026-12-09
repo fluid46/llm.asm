@@ -1436,10 +1436,12 @@ test_sh_mem:
     ret
 
 ; ---------------------------------------------------------------------------
-; 2k. PTE PFN mask: bits 12..47 must survive assembly.
-; This NASM build truncates large hex literals (`mov r, 0x0000fffffffff000`
-; becomes a sign-extended 0xfffffffffffff000), which silently forced bits 44+
-; to 1 and failed the board's GPUVM identity-map at stage 10b.
+; 2k. GPUVM map + walk round trip at a 6.2 GiB identity VA - the address range
+; the board's AllocatePages firmware blobs land in - which pins the PTE PFN
+; field width (bits 12..47) end to end.
+; (The header used to blame NASM for truncating the mask literal; it does not.
+; The real stage-10b failures were a marker clobbering rsi/rcx and
+; amd_gpuvm_map rejecting an identical remap.)
 ; ---------------------------------------------------------------------------
 test_pfn_mask:
     lea rax, [pfn_arena]
@@ -1472,10 +1474,18 @@ test_pfn_mask:
     pop rdi
     lea rax, [pfn_out]
     mov rcx, [rax]
-    ; compare without a large immediate: this NASM truncates 0x187a00000 too
     mov rax, 0x187a00000
     cmp rcx, rax
     jne .fail
+    ; PTE layout: gfx10 keeps MTYPE at bits [50:48] (NV10 encoding), NOT at 57
+    ; like gfx9. 2 << 57 would set bit 58 (NOALLOC) and leave MTYPE at NC.
+    mov rax, AMD_PTE_MTYPE_CC
+    mov rbx, 0x0002000000000000      ; 2 << 48
+    cmp rax, rbx
+    jne .fail
+    mov rbx, 0x0400000000000000      ; 1 << 58 (NOALLOC) must be clear
+    test rax, rbx
+    jnz .fail
     ret
 .fail:
     lea rdi, [msg_pfn]
