@@ -163,10 +163,19 @@ the Limine menu, which over ssh is indistinguishable from a dead machine.
 4. **Verify a plain reboot before arming a cycle.** Any change that affects
    autoboot must be proven by an unarmed reboot that comes back on its own.
    A boot that was armed with a one-shot proves nothing about the default path.
-5. **The platform watchdog is a no-op here.** The image arms
-   `SetWatchdogTimer` (60 s at entry, 90 s around bring-up); a wedged MMIO write
-   stayed wedged for minutes. Assume a hang needs a physical power cycle, and
-   assume the next boot lands on Linux because the one-shot was consumed.
+5. **The platform watchdog is a no-op; the FCH TCO is not.** `SetWatchdogTimer`
+   stayed wedged for minutes, so the image now arms the SP5100/SB800 **TCO**
+   instead (`amd_watchdog_arm`, MMIO `0xfed80b00`, 90 s around the bring-up,
+   bit2 cleared = reset). A wedged MMIO read then auto-resets the SoC after
+   ~90 s and the board lands on Linux on its own — no power cycle. Disarm is
+   `amd_watchdog_arm(0)` after the risky window. The next boot lands on Linux
+   because the one-shot was consumed.
+
+6. **Read the marker first after any cycle.** `bc250-cycle.sh status` decodes it;
+   per-image `LOAD_IP_FW` markers are keyed by fw_type: `0x8d1` ME, `0x8d2` PFP,
+   `0x8d3` CE, `0x8d4` MEC, `0x8d5` MEC JT, `0x8d8` RLC_G, `0x8d9` SDMA0,
+   `0x8da` SDMA1; `0x8c9` is "about to issue LOAD_IP_FW" and `\LLMR5.DAT` is
+   the mailbox dump just before it.
 
 ## 6. Safety
 

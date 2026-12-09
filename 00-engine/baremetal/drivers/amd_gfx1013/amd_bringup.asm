@@ -217,9 +217,10 @@ api amd_gpu_bringup
     ; The TMR lives in VRAM: the kernel's is at 0xf41f800000 (Oracle), and the
     ; PSP writes the images there and the RLC reads them back through the MC, so
     ; a system-RAM TMR - what the earlier attempts used - is not equivalent.
-    ; The framebuffer aperture maps VRAM offset 0, so 128 MiB in is GPU VA
-    ; 0xf408000000; 1 MiB aligned (PSP_TMR_ALIGNMENT) and 4 MiB.
-    mov rax, 0xf408000000
+    ; Use the kernel's exact top-of-VRAM address; 0xf408000000 (mid-VRAM) still
+    ; wedged the first LOAD_IP_FW, so the PSP/fabric evidently wants the TMR in
+    ; the region the platform reserved.
+    mov rax, 0xf41f800000
     mov [amd_psp_tmr_ptr], rax
     mov edi, 0x80000                 ; 512 KiB: fits one full IP image
     lea rsi, [amd_psp_fwcopy_ptr]

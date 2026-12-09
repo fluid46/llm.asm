@@ -190,6 +190,9 @@ marker_name() {
     2260) echo "8d4 LOAD_IP_FW CP_MEC";;
     2261) echo "8d5 LOAD_IP_FW CP_MEC_ME1 (JT)";;
     2264) echo "8d8 LOAD_IP_FW RLC_G";;
+    2265) echo "8d9 LOAD_IP_FW SDMA0";;
+    2266) echo "8da LOAD_IP_FW SDMA1";;
+    2249) echo "8c9 about to issue LOAD_IP_FW";;
     129|130|131|132|133|134|135|136|137|138|139|140) echo "stage entered (see runbook)";;
     33553) echo "8311 before RLC_GPM_UCODE_ADDR=0x2000";;
     33554) echo "8312 after RLC_GPM_UCODE_ADDR=0x2000";;
