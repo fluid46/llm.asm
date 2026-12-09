@@ -154,6 +154,8 @@ api amd_boot_marker
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     mov r12d, edi
     mov rax, 0x8000000000000003       ; EFI_FILE_MODE_CREATE|READ|WRITE
     mov rdi, [volume]
@@ -166,8 +168,10 @@ api amd_boot_marker
     push rax
     say k_mk_open
     pop rax
+    push rax
     call hex
     call nl
+    pop rax
     test rax, rax
     js .out
     ; SetPosition(0)
@@ -206,6 +210,8 @@ api amd_boot_marker
     mov rax, [rdi+0x10]
     call efi_call
 .out:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx

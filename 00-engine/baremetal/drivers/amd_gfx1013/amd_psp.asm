@@ -464,6 +464,8 @@ amd_psp_load_cur:
     mov r14, rdx
     mov r15, rcx
     sub rsp, 64
+    mov edi, 0x8eb                    ; marker: entered amd_psp_load_cur
+    call amd_boot_marker
 
     mov rdi, [amd_psp_req_ptr]
     lea rsi, [rsp]
@@ -471,6 +473,10 @@ amd_psp_load_cur:
     call amd_fw_parse
     test eax, eax
     jz .bad
+    push rdi
+    mov edi, 0x8ec                    ; marker: firmware header parsed
+    call amd_boot_marker
+    pop rdi
 
     ; source = blob + ucode_offset (+ jt_offset*4 for the jump table)
     mov rsi, [amd_psp_req_ptr]
@@ -500,6 +506,10 @@ amd_psp_load_cur:
     add ecx, 3
     shr ecx, 2
     rep movsd
+    push rdi
+    mov edi, 0x8ed                    ; marker: image copied to the fw buffer
+    call amd_boot_marker
+    pop rdi
 
     ; r9d = exact byte size for the command
     mov r9d, [rsp+AMD_FW_UCODE_SIZE]
@@ -515,6 +525,10 @@ amd_psp_load_cur:
     mov r9d, [rsp+AMD_FW_JT_SIZE]
     shl r9d, 2
 .b1:
+    push rdi
+    mov edi, 0x8ee                    ; marker: about to call amd_psp_load_ip_fw
+    call amd_boot_marker
+    pop rdi
     mov rdi, r12
     mov esi, r13d
     mov rdx, r14
