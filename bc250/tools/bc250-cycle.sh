@@ -191,6 +191,18 @@ marker_name() {
     2261) echo "8d5 LOAD_IP_FW CP_MEC_ME1 (JT)";;
     2264) echo "8d8 LOAD_IP_FW RLC_G";;
     2265) echo "8d9 LOAD_IP_FW SDMA0";;
+    2283) echo "8eb amd_psp_load_cur entered";;
+    2284) echo "8ec firmware header parsed";;
+    2285) echo "8ed image copied to the fw buffer";;
+    2286) echo "8ee about to call LOAD_IP_FW";;
+    2289) echo "8f1 firmware copy destination (payload)";;
+    2290) echo "8f2 firmware copy source (payload)";;
+    2291) echo "8f3 firmware copy completed";;
+    2273) echo "8e1 submit: reading C2PMSG_67";;
+    2275) echo "8e3 submit: writing C2PMSG_67";;
+    2276) echo "8e4 submit: wptr written";;
+    2249) echo "8c9 about to issue LOAD_IP_FW";;
+    2241|2242|2243|2244|2245|2246|2247) echo "8cN GPUVM map of firmware blob $(( $1 - 2241 ))";;
     2266) echo "8da LOAD_IP_FW SDMA1";;
     2249) echo "8c9 about to issue LOAD_IP_FW";;
     129|130|131|132|133|134|135|136|137|138|139|140) echo "stage entered (see runbook)";;
@@ -205,6 +217,7 @@ marker_name() {
         case $(( $1 - 61440 )) in
         0)  echo "f000 bring-up returned: success";;
         13) echo "f00d bring-up returned: diagnostic stop (no ucode load attempted)";;
+        20) echo "f014 return: GPUVM map of firmware/queue memory failed (see LLMFAIL.DAT)";;
         *)  echo "f00n bring-up returned: failure stage $(( $1 - 61440 ))";;
         esac;;
     *) echo "";;

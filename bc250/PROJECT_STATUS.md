@@ -3,7 +3,12 @@
 **Keep this file current.** It is the authoritative statement of where the port
 stands. Update it at every meaningful milestone and commit it.
 
-- **Phase:** 3 of 6 — bare-metal GPU bring-up (HAL skeleton done; firmware/queue init not done)
+- **Phase:** 4 of 6 — bare-metal GPU init (PSP + RLC **done on silicon**; CP/queue next)
+- **Milestone (2026-12-09):** the RLC runs loaded microcode from our own code with no
+  OS. `RLC_CNTL[0]==1` and `RLC_GPM_STAT[22]==0` (`0x00b40016`), register-for-register
+  the same as the working Linux GPU. Raw dumps: `reference/rlc-up-LLMR{1,3,5}.DAT`.
+  Bring-up now stops at stage `0x14` (GPUVM identity-map of the queue structures);
+  the CP enable passes.
 - **Branch:** `bc250-gfx1013`
 - **Upstream commit:** `4329d9d`
 - **Latest commit:** see `git log -1 --oneline` on the branch

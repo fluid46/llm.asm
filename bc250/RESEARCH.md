@@ -342,3 +342,50 @@ which the bring-up now targets directly.
 `psp_cmd_submit_buf` for capturing the kernel's real command stream. A driver
 rebind is not a trigger on this board (every bind hangs the host — see the
 akandr `rebind-recovery` logs); the module must load ahead of amdgpu.
+
+## RLC is up on silicon (2026-12-09)
+
+The definition of done for this stage was `RLC_GPM_STAT[22] == 0` with
+`RLC_CNTL[0] == 1`, reached from our own UEFI code. Measured on the board,
+`\LLMR3.DAT` decoded:
+
+```
+RLC_CNTL              0x00000001   RLC_ENABLE_F32 = 1
+RLC_GPM_STAT          0x00b40016   bit22 (RLC_EXEC_ROM_CODE) = 0
+RLC_SPM_MC_CNTL       0x0000000f   SPM VMID 15 (unmapped)
+```
+
+Cold it reads `RLC_CNTL=0`, `RLC_GPM_STAT=0x00f40016`; the working Linux GPU reads
+exactly `0x00b40016`. So the loaded microcode is running, not the ROM.
+
+### What it took
+
+The command stream was never the problem. A live kprobe capture of the working
+kernel (`reference/psp-kernel-trace-2026-12-09.txt`) showed our sequence already
+matched it field for field: `SETUP_TMR {0xf41f800000, 0x400000,
+virt_phy_addr=1}` then `LOAD_IP_FW` in enum order (SDMA0/1, CP_CE, CP_PFP,
+CP_ME, CP_MEC1, MEC1_JT, CP_MEC2, MEC2_JT, RLC_G), no `LOAD_TOC`, no
+`AUTOLOAD_RLC`. Everything that failed was **local code**, found by making the
+bring-up report precisely where it stopped:
+
+| # | bug | how it showed |
+|---|---|---|
+| 1 | `amd_boot_marker` tested `rax` after `call hex`/`nl`, which clobber them | marker Open failures went unnoticed |
+| 2 | `rep movsd` ran with `rdi` = the marker id (markers clobber `rdi`) | firmware copy faulted; markers `0x8ec` then silence |
+| 3 | `add rsi, qword [rsp+24]` read `ucode_offset` **and** `ucode_crc` (dword at +24, crc at +28) | source pointer `~0x76a26100_...` out of range |
+| 4 | bring-up pool was 512 KiB but `driver_alloc` reserves a **2 MiB-aligned size** for GTT, so every queue allocation returned 0 (MQD/ring/EOP/rptr = VA 0) | new host test `test_queue_pool` |
+| 5 | a per-blob marker inside the map loop clobbered `rsi`/`rcx`, corrupting the VA/len given to `amd_gpuvm_map_range` | the "failing VA" looked plausible but was garbage |
+
+Lessons that are now enforced by the harness:
+- Marker stubs in `tests/amd_psp_sim.asm` clobber `rdi/rsi/rcx/rdx/rax` exactly
+  like the real one (which does ESP file I/O and only preserves `rbx`, `r12-r15`),
+  so calling a marker with live caller-saved state is caught on the host.
+- `tests/amd_driver_smoke.asm` pins the queue allocation sizes and the
+  GPUVM map+walk round trip.
+
+### Still open
+
+Stage `0x14` — the GPUVM identity-map of the queue structures — is the current
+frontier, downstream of the two fixes above. Stage 10 (CP enable) passes;
+`CP_STAT` reads 0 and `GRBM_STATUS` shows no CP busy.
+
