@@ -58,6 +58,8 @@ amd_dbg_snp_guid:
 align 8, db 0
 amd_marker_name:
     dw __utf16__(`\LLMBOOT.DAT`),0
+amd_fail_name:
+    dw __utf16__(`\LLMFAIL.DAT`),0
 
 ; Registers sampled by amd_reg_dump (absolute dwords, register BAR).
 ; Dumped as (offset, value) pairs so a hang leaves the pre-hang state on disk.

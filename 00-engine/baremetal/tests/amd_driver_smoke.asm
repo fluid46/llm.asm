@@ -39,6 +39,7 @@ section .text
 ; meaning off-hardware; it exists so the driver's marker instrumentation links.
 amd_boot_marker:
 amd_boot_marker_val:
+amd_boot_failval:
 amd_reg_dump:
     ret
 amd_file_exists:                     ; loader-only in the real image

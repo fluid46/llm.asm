@@ -410,6 +410,52 @@ api amd_boot_marker_val
     pop rax
     jmp amd_boot_marker_payload_full
 
+; ----------------------------------------------------------------------------
+; amd_boot_failval(edi = tag, rsi = value) - write a 16-byte record to
+; \LLMFAIL.DAT: 'MBF1' | tag | value_lo | value_hi. A separate file from
+; \LLMBOOT.DAT because the bring-up's final stage marker always overwrites the
+; marker file, which erased the first attempt at reporting the failing map VA.
+; ----------------------------------------------------------------------------
+api amd_boot_failval
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+    mov r13, rsi
+    mov dword [amd_marker_rec+0], 0x3146424d    ; 'MBF1'
+    mov [amd_marker_rec+4], r12d
+    mov [amd_marker_rec+8], r13d
+    shr r13, 32
+    mov [amd_marker_rec+12], r13d
+    mov rax, 0x8000000000000003
+    mov rdi, [volume]
+    lea rsi, [amd_marker_handle]
+    lea rdx, [amd_fail_name]
+    mov rcx, rax
+    xor r8d, r8d
+    mov rax, [rdi+8]
+    call efi_call
+    test rax, rax
+    js .out
+    mov rdi, [amd_marker_handle]
+    xor esi, esi
+    mov rax, [rdi+0x38]
+    call efi_call
+    mov qword [amd_marker_size], 16
+    mov rdi, [amd_marker_handle]
+    lea rsi, [amd_marker_size]
+    lea rdx, [amd_marker_rec]
+    mov rax, [rdi+0x28]
+    call efi_call
+    mov rdi, [amd_marker_handle]
+    mov rax, [rdi+0x10]
+    call efi_call
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; marker write with the recorded payload rather than the fw-header snapshot
 api amd_boot_marker_payload_full
     push rbx

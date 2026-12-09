@@ -330,6 +330,10 @@ amd_boot_marker_val:
     mov [sim_marker], edi
     mov [sim_marker_val], rsi
     ret
+amd_boot_failval:
+    mov [sim_marker], edi
+    mov [sim_marker_val], rsi
+    ret
 amd_reg_dump:
     ret
 amd_file_exists:

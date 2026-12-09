@@ -629,12 +629,12 @@ api amd_gpu_bringup
     jmp .out
 .fail10: mov eax, 10
 .fail_map:
-    ; Report the exact failing VA as the marker payload (this is the last write,
-    ; so it survives on the ESP): it names the mapping that could not be made.
+    ; Report the exact failing VA to \LLMFAIL.DAT (a dedicated file: the final
+    ; stage marker overwrites \LLMBOOT.DAT, which erased the first attempt).
     push rax
     mov rsi, [amd_gpuvm_fail_va]
-    mov edi, 0x8c9
-    call amd_boot_marker_val
+    mov edi, 0xf014
+    call amd_boot_failval
     pop rax
     mov eax, 0x14
     jmp .out
