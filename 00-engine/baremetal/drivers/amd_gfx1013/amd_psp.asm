@@ -156,6 +156,10 @@ api amd_psp_submit
     mov r15, rcx                     ; fence
     mov ebx, r8d                     ; fence value
 
+    push rdi
+    mov edi, 0x8e1                    ; marker: about to read C2PMSG_67
+    call amd_boot_marker
+    pop rdi
     mov edi, AMD_MP0_C2PMSG_67
     call amd_rreg32                  ; wptr in dwords
     mov edx, eax
@@ -206,9 +210,17 @@ api amd_psp_submit
     jb .store
     sub eax, ecx
 .store:
+    push rax
+    mov edi, 0x8e3                    ; marker: about to write C2PMSG_67
+    call amd_boot_marker
+    pop rax
     mov esi, eax
     mov edi, AMD_MP0_C2PMSG_67
     call amd_wreg32
+    push rdi
+    mov edi, 0x8e4                    ; marker: wptr written
+    call amd_boot_marker
+    pop rdi
 
     ; Poll our own fence memory for the value the PSP writes. Each iteration
     ; waits a little rather than spinning purely on MMIO traffic: the PSP is
