@@ -39,7 +39,13 @@
 %define AMD_HQD_DOORBELL_EN         (1 << 0x1e)
 
 %define AMD_GCVM_CONTEXT_CNTL_ENABLE (1 << 0)
-%define AMD_GCVM_CNTL_DEPTH4        (3 << 1)   ; PAGE_TABLE_DEPTH = 4 levels
+; GCVM_CONTEXT0_CNTL on the *working* Linux GPU reads 0x007ffe01
+; (bc250/reference/amdgpu-postinit.json): ENABLE_CONTEXT=1, PAGE_TABLE_DEPTH=0,
+; PAGE_TABLE_BLOCK_SIZE=0, RETRY_PERMISSION=1, RETRY_OTHER_FAULT=1, and every
+; protection-fault enable (interrupt+default) set. Its page table is 4-level,
+; the same shape we build, so DEPTH=0 is the correct encoding here - do not
+; "fix" it to a literal 4-level encoding. Reproduce the whole value.
+%define AMD_GCVM_CONTEXT_CNTL_VAL   0x007ffe01
 %define AMD_GCVM_INVAL_L2_PTES      (1 << 0x13)
 %define AMD_GCVM_INVAL_L2_PDE0      (1 << 0x14)
 %define AMD_GCVM_INVAL_L2_PDE1      (1 << 0x15)
@@ -178,7 +184,7 @@ api amd_vm_attach
     call amd_wreg32
 
     ; context <vmid> control: enable, 4 levels, block size 9 (0)
-    mov esi, AMD_GCVM_CONTEXT_CNTL_ENABLE | AMD_GCVM_CNTL_DEPTH4
+    mov esi, AMD_GCVM_CONTEXT_CNTL_VAL
     mov edi, r12d
     add edi, AMD_GCVM_CONTEXT0_CNTL
     call amd_wreg32

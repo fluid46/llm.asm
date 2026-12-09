@@ -529,7 +529,10 @@ test_vm_attach:
     cmp dword [rbx+rax*4], 0x0000abcd
     jne .fail
     mov eax, AMD_GCVM_CONTEXT0_CNTL
-    cmp dword [rbx+rax*4], 0x7
+    ; exact value the working Linux GPU holds for context 0
+    ; (bc250/reference/amdgpu-postinit.json)
+    mov edx, 0x007ffe01
+    cmp [rbx+rax*4], edx
     jne .fail
     ret
 .fail:
