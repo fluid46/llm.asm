@@ -58,6 +58,10 @@ default rel
 %define AMD_LOC_RLC_PG_ALWAYS_ON_WGP_MASK     0x4c53
 %define AMD_LOC_GRBM_STATUS                   0x0da4
 %define AMD_LOC_GRBM_STATUS2                  0x0da2
+; GRBM_CNTL: READ_TIMEOUT is bits [31:24]; gfx_v10_0_constants_init() sets 0xff.
+; With the reset value 0 the CP's reads never time out, so a CP fault stalls
+; the bus instead of reporting - it must be programmed before CP enable.
+%define AMD_LOC_GRBM_CNTL                     0x0da0
 %define AMD_LOC_GRBM_GFX_INDEX                0x2200
 %define AMD_LOC_RLC_CNTL                      0x4c00
 %define AMD_LOC_RLC_PG_CNTL                   0x4c43
@@ -76,6 +80,7 @@ default rel
 %define AMD_MM_RLC_PG_ALWAYS_ON_WGP_MASK      (AMD_GC_SEG1_DW + AMD_LOC_RLC_PG_ALWAYS_ON_WGP_MASK)
 %define AMD_MM_GRBM_STATUS                    (AMD_GC_BASE_DW + AMD_LOC_GRBM_STATUS)
 %define AMD_MM_GRBM_STATUS2                   (AMD_GC_BASE_DW + AMD_LOC_GRBM_STATUS2)
+%define AMD_MM_GRBM_CNTL                      (AMD_GC_BASE_DW + AMD_LOC_GRBM_CNTL)
 %define AMD_MM_GRBM_GFX_INDEX                 (AMD_GC_SEG1_DW + AMD_LOC_GRBM_GFX_INDEX)
 %define AMD_MM_RLC_CNTL                       (AMD_GC_SEG1_DW + AMD_LOC_RLC_CNTL)
 %define AMD_MM_RLC_PG_CNTL                    (AMD_GC_SEG1_DW + AMD_LOC_RLC_PG_CNTL)

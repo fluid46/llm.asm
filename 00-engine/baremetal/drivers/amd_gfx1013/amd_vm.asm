@@ -55,12 +55,28 @@
 ; gfx_v10_0_cp_compute_enable(true) -> CP_MEC_CNTL = 0 (both MEC pipes unhalted),
 ; then the gfx path clears CP_ME_CNTL's ME/PFP/CE halt bits. We poll CP_STAT
 ; afterwards, so the MEC must be unhalted too or CP_STAT never idles.
+; amd_cp_stage1_constants() - the subset of gfx_v10_0_constants_init() that a
+; bare-metal CP enable needs. GRBM_CNTL.READ_TIMEOUT = 0xff (gfx10 constants init
+; programs it first): with the reset value 0 the CP's reads never time out and
+; the CP stalls the bus instead of reporting - that is what wedged stage 10.
+api amd_cp_stage1_constants
+    mov edi, AMD_MM_GRBM_CNTL
+    call amd_rreg32
+    and eax, 0x00ffffff              ; READ_TIMEOUT is [31:24]
+    or eax, 0xff000000
+    mov esi, eax
+    mov edi, AMD_MM_GRBM_CNTL
+    call amd_wreg32
+    mov eax, 1
+    ret
+
 api amd_cp_enable
     push rbx
     push r12
     mov r12d, edi
     test r12d, r12d
     jz .halt
+    call amd_cp_stage1_constants
     xor esi, esi                     ; CP_MEC_CNTL = 0: unhalt both MEC pipes
     mov edi, AMD_MM_CP_MEC_CNTL
     call amd_wreg32
