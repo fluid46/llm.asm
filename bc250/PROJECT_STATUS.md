@@ -11,6 +11,17 @@ stands. Update it at every meaningful milestone and commit it.
   the CP enable passes. That `0x14` cause was found and fixed offline: a
   diagnostic marker inside the map loop clobbered `rsi`/`rcx`, so the mapping got
   a garbage VA. Unconfirmed on silicon.
+- **Live-reference emulation (2026-12-10):** `bc250/emulation/` captures the
+  working GPU's queue state with `umr` and diffs it against the driver field by
+  field. Everything comparable matches, and it found two deviations that are now
+  fixed (PT-base `VALID` bit, per-VM `SH_MEM_BASES`) plus one latent CRC-in-the-
+  pointer bug in stages 6-8 that the host simulator caught. See `RESEARCH.md` §0c.
+- **M2 gate state (2026-12-10):** the bring-up completes on silicon (marker
+  `0xf000`). The M2 gate (one AQL kernel + readback) fails with a completion
+  timeout; the decisive evidence was that the MEC register block does not answer
+  under ME1 selection, i.e. the MEC has no microcode - PSP mode was skipping
+  stages 6-8 because `AUTOLOAD_RLC` never runs on this part. Stages 6-8 now run in
+  both modes.
 - **Audit (2026-12-09, offline):** twelve defects found and fixed, including
   every MQD offset being 4 bytes low (the HQD window starts at 0x200, not 0x1FC),
   the AQL write pointer being written in dwords instead of 64-byte packets, the

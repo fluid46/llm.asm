@@ -49,6 +49,11 @@ EXPECT = {
     "CP_HQD_EOP_CONTROL": {"value": 0x8, "why": "EOP_SIZE=8 for a 2048-byte ring"},
     "CP_HQD_ACTIVE": {"value": 0x1, "why": "queue active"},
     "CP_HQD_VMID": {"value": 0x0, "why": "dispatch on vmid 0"},
+    "CP_MEC_CNTL": {"value": 0x0, "why": "MEC unhalted (amd_cp_enable)"},
+    "CP_MAX_CONTEXT": {"value": 0x7, "why": "n-1 for 8 contexts"},
+    "CP_DEVICE_ID": {"value": 0x1, "why": "amd_cp_set_max_context"},
+    "RLC_SPM_MC_CNTL": {"value": 0xF, "why": "SPM vmid 15 (unmapped)"},
+    "CP_STAT": {"value": 0x0, "why": "CP idle"},
 }
 
 # Known, explained deviations from the reference. Anything not listed here and

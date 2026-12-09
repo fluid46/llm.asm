@@ -59,6 +59,65 @@ that bit us with the PSP is the *firmware's* GART aperture (hence
 mappings are limited only by the page tables we build and the RAM we have.
 Bandwidth (~350 GB/s) is **(R)** community-reported; we have not measured it.
 
+## 0c. Live-reference emulation: the working GPU is the oracle (2026-12-10)
+
+The board boots Linux with a fully initialised gfx1013 and a live, correctly
+programmed hardware queue. `bc250/emulation/read_live.py` captures that state with
+`umr` (read-only), `report.py` decodes it using shifts/masks parsed out of
+`gc_10_1_0_sh_mask.h` and diffs it field by field against what our driver
+programs. The snapshot is committed (`live-2026-12-10.tsv`) so the comparison runs
+offline.
+
+**Why umr and not /dev/mem:** `/dev/mem` is denied on this board
+(`IO_STRICT_DEVMEM`) and the sysfs BAR resources fail, so umr's kernel-mediated
+access is the only path to real registers. It also cannot wedge anything.
+
+**Key trick:** `umr --sbank <me> <pipe> <queue> <vmid>` performs the same
+`GRBM_GFX_CNTL` selection our `amd_hqd_select` does, so the capture reads the
+*same* queue file the driver writes (ME 1 / pipe 0 / queue 0). Without the
+selection the reference looks empty and the comparison is meaningless - that
+mistake cost a debug cycle on hardware.
+
+### What matched (all of it, first try)
+
+| register | live value | note |
+|---|---|---|
+| `GCVM_CONTEXT0_CNTL` | `0x007ffe01` | ENABLE + every protection fault |
+| `GRBM_CNTL` | `0x000000ff` | READ_TIMEOUT=0xff |
+| `SH_MEM_CONFIG` | `0x0000c00c` | same at vmid 0 **and** vmid 1 |
+| `RLC_CNTL` / `RLC_GPM_STAT` | `1` / `0x00b40016` | RLC running microcode |
+| `CP_HQD_ACTIVE` / `CP_HQD_VMID` | `1` / `0` | queue live on vmid 0 |
+| `CP_HQD_QUANTUM` | `0x111` | EN\|SCALE\|DURATION |
+| `CP_HQD_IB_CONTROL` | `0x00300000` | MIN_IB_AVAIL_SIZE=3 |
+| `CP_MQD_CONTROL` | `0x00000100` | PRIV_STATE=1 |
+| `CP_HQD_EOP_CONTROL` | `0x8` | EOP_SIZE for a 2048-byte ring |
+
+### Two deviations it found, both fixed
+
+1. **`GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_LO32`** - the reference is
+   `0x6fe00001`: the base **with bit 0 set** (PTE `VALID`). We wrote the bare
+   page-aligned address, i.e. a context without its valid bit.
+2. **`SH_MEM_BASES`** - amdgpu only programs it for `vmid != 0`, deriving it from
+   the GMC apertures (live: vmid 0 = `0x0`, vmid 1 = `0x20001000`), so a fixed
+   `0x60006000` was not the reference. The driver now leaves it alone.
+
+### And one latent bug the simulator caught the same night
+
+Turning on stages 6-8 in PSP mode made the host simulator segfault on the first
+run: five sites in the bring-up did `add rdi, [rsp+FW_UCODE_OFFSET]`, a 64-bit
+read of the 32-bit `ucode_offset`, pulling `ucode_crc` (at +28) into the pointer's
+high half - the identical defect already fixed in `amd_psp_load_cur`. It was
+latent only because PSP mode skipped those stages. On hardware it would have
+streamed garbage into the CP ucode port, which is the class of write that has
+wedged this board before.
+
+### Still open in the reference comparison
+
+`CP_HQD_PQ_DOORBELL_CONTROL` (live `0xe0000018` = DOORBELL_EN + offset 24, ours 0)
+and the AQL-specific `CP_HQD_PQ_CONTROL` fields cannot be settled from the KIQ,
+which is a PM4 ring. A KFD *compute* queue would settle both; the only way to get
+one on this board is a Vulkan compute dispatch through RADV.
+
 ## 1. Evidence table
 
 | # | Discovery | Author / project | Implementation | Requirements | Limitations | Verified | Reusable by LLM.ASM |
