@@ -1,0 +1,20 @@
+# amdgpu PSP command stream on the BC-250, captured live via kprobe on
+# psp_cmd_submit_buf (tools/psp_capture/pspc.c, module-notifier hook).
+# Boot: Linux-no-amdgpu (modprobe.blacklist=amdgpu), then insmod pspc; modprobe amdgpu.
+# Format: cmd=0xID payload=<4 dwords at cmd+28>
+
+cmd=0x5 payload=1f800000 000000f4 00400000 00000002   SETUP_TMR  buf=0xf41f800000 size=0x400000 virt_phy_addr=1
+cmd=0x6 payload=00680000 00000000 00008300 00000009   LOAD_IP_FW SDMA0   addr=0x680000 size=0x8300   (33536)
+cmd=0x6 payload=00689000 00000000 00008300 0000000a   LOAD_IP_FW SDMA1   addr=0x689000 size=0x8300   (33536)
+cmd=0x6 payload=00692000 00000000 00040380 00000003   LOAD_IP_FW CP_CE   addr=0x692000 size=0x40380  (263040)
+cmd=0x6 payload=006d3000 00000000 00040400 00000002   LOAD_IP_FW CP_PFP  addr=0x6d3000 size=0x40400  (263168)
+cmd=0x6 payload=00714000 00000000 00040400 00000001   LOAD_IP_FW CP_ME   addr=0x714000 size=0x40400  (263168)
+cmd=0x6 payload=00755000 00000000 000414b0 00000004   LOAD_IP_FW CP_MEC1 addr=0x755000 size=0x414b0  (267440)
+cmd=0x6 payload=00797000 00000000 00000380 00000005   LOAD_IP_FW CP_MEC1_JT addr=0x797000 size=0x380 (896)
+cmd=0x6 payload=00798000 00000000 000414b0 00000004   LOAD_IP_FW CP_MEC2 addr=0x798000 size=0x414b0  (267440)
+cmd=0x6 payload=007da000 00000000 00000380 00000006   LOAD_IP_FW CP_MEC2_JT addr=0x7da000 size=0x380 (896)
+cmd=0x6 payload=007db000 00000000 00006200 00000008   LOAD_IP_FW RLC_G   addr=0x7db000 size=0x6200   (25088)
+
+# No LOAD_TOC (0x20). No AUTOLOAD_RLC (0x21). The fw addresses are GART VAs in
+# a single ucode BO laid out at page-aligned offsets from 0x680000.
+# NB: amdgpu then came up normally (reserve 0x400000 from 0xf41f800000 ...).
