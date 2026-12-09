@@ -34,6 +34,8 @@
 %define AMD_CP_MQD_BASE_ADDR        (AMD_GC_BASE_DW + 0x1fa9)
 %define AMD_CP_HQD_PQ_WPTR_HI       (AMD_GC_BASE_DW + 0x1fe0)
 %define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
+; CP_HQD_ACTIVE sits inside that window; it is written last, not in order.
+%define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
 %define AMD_CP_HQD_PQ_DOORBELL_CONTROL (AMD_GC_BASE_DW + 0x1fb8)
 %define AMD_CP_HQD_ACTIVE           (AMD_GC_BASE_DW + 0x1fab)
 %define AMD_HQD_DOORBELL_EN         (1 << 0x1e)
@@ -199,8 +201,11 @@ api amd_vm_attach
 ; ----------------------------------------------------------------------------
 ; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask, edx = doorbell_en) -> eax = 1
 ; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
-; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) verbatim from the MQD, then enable the
-; doorbell logic. The MQD's cp_hqd_active field rides along in the block copy.
+; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) from the MQD, then enable the doorbell
+; logic. CP_HQD_ACTIVE is written LAST, after the base/PQ/EOP registers, because
+; that is the order amdgpu uses ("Enable the queue" is the final WREG32 in
+; kgd_hqd_load); activating a queue whose base and control registers are still
+; unwritten is asking the CP to fetch from a half-programmed descriptor.
 ; `queue mask` is written to CP_PQ_WPTR_POLL_CNTL1 for the wptr poller.
 ; ----------------------------------------------------------------------------
 api amd_hqd_load
@@ -216,13 +221,21 @@ api amd_hqd_load
     xor ebx, ebx
 .copy:
     cmp ebx, AMD_HQD_BLOCK_REGS
-    jae .doorbell
+    jae .activate
+    cmp ebx, AMD_HQD_ACTIVE_IDX      ; left until the end, like amdgpu
+    je .skip_active
     mov esi, [r12+rbx*4]
     mov edi, r15d
     add edi, ebx
     call amd_wreg32
+.skip_active:
     inc ebx
     jmp .copy
+.activate:
+    ; "Enable the queue" - must follow the whole block
+    mov esi, [r12 + AMD_HQD_ACTIVE_IDX*4]
+    mov edi, AMD_CP_HQD_ACTIVE
+    call amd_wreg32
 .doorbell:
     test r14d, r14d
     jz .no_doorbell

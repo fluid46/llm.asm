@@ -140,6 +140,12 @@ every entry against it.
 **The HQD register window** that `amd_hqd_load` copies is
 `cp_mqd_base_addr_lo` .. `cp_hqd_pq_wptr_hi` = **MQD + 0x200, 56 dwords**.
 
+`CP_HQD_ACTIVE` is inside that window (index 2) but must be written **last**:
+amdgpu's `kgd_hqd_load` programs the whole block and then does "Enable the
+queue" as its final `WREG32`. Activating a queue whose base/control/EOP registers
+are still unwritten asks the CP to fetch from a half-programmed descriptor, so
+`amd_hqd_load` skips index 2 in the copy loop and writes it afterwards.
+
 `cp_hqd_pq_control` per KFD `update_mqd`:
 
 ```
