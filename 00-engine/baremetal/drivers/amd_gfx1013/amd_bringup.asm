@@ -222,17 +222,17 @@ api amd_gpu_bringup
     ; the region the platform reserved.
     mov rax, 0xf41f800000
     mov [amd_psp_tmr_ptr], rax
-    ; The firmware buffer goes in VRAM: the PSP reads a LOAD_IP_FW image through
-    ; the GART when the address is system RAM, and the platform's GART may not
-    ; map our raw buffer (SETUP_TMR never reads it, which is why it succeeds and
-    ; the first LOAD_IP_FW is where the bus stalls). VRAM needs no GART lookup.
-    ; BAR0 (256 MiB) maps VRAM offset 0..; use offset 16 MiB (clear of the
-    ; BOOTFB at 0..3 MiB): CPU = amd_fb_bar + 16M, GPU VA = 0xf401000000.
-    mov rax, [amd_fb_bar]
-    add rax, 0x01000000
-    mov [amd_psp_fwcopy_ptr], rax
-    mov rax, 0xf401000000
-    mov [amd_psp_fwcopy_gpuva], rax
+    ; Firmware copy buffer in system RAM again: the VRAM copy (0xf401000000) still
+    ; wedged before even reaching the submit's first MMIO, so suspect the copy
+    ; itself rather than the PSP. Keep the fine markers to see whether the stall
+    ; is in the parse/copy or inside amd_psp_submit.
+    mov edi, 0x80000
+    lea rsi, [amd_psp_fwcopy_ptr]
+    call amd_alloc_low
+    test eax, eax
+    jz .fail_lowmem
+    mov rax, [amd_psp_fwcopy_ptr]
+    mov [amd_psp_fwcopy_gpuva], rax   ; identity: system RAM is the GPU VA here
     mov rdi, [amd_psp_tmr_ptr]       ; marker: TMR physical address
     mov rsi, rdi
     mov edi, 0x8c1
