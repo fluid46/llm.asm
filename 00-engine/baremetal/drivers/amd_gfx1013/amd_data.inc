@@ -67,6 +67,11 @@ amd_fail_name:
 amd_diag_name:      dw __utf16__(`LLMDIAG`),0
 amd_psp_flag_name:  dw __utf16__(`LLMPSP`),0
 amd_psp_fw_flag_name: dw __utf16__(`LLMPSPFW`),0
+; Bisect switches: present in the ESP root => stop the bring-up after that stage
+; and report 0xf06a/0x6b/0x6c instead of pushing into the next risky step.
+amd_stop10_name:    dw __utf16__(`LLMSTOP10`),0
+amd_stop11_name:    dw __utf16__(`LLMSTOP11`),0
+amd_stop12_name:    dw __utf16__(`LLMSTOP12`),0
 
 ; Limine remembers the last booted entry in this variable (GUID and byte-string
 ; encoding copied from limine common/menu.c:34 and its set_variable call). The

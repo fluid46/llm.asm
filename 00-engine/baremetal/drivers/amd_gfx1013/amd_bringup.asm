@@ -41,6 +41,13 @@
 ; (`reserve 0x400000 from 0xf41f800000 for PSP TMR`).
 %define AMD_PSP_TMR_SIZE 0x400000
 
+; GPUVM aperture selector for amd_gpuvm_map/_range: every buffer the bring-up
+; maps lives in UEFI-allocated system RAM, so the PTE must carry the SYSTEM bit
+; (and SNOOPED for coherency). amdgpu does the same for GTT/system BOs and only
+; omits it for genuine VRAM, where gmc_v10_0_get_vm_pde converts the address with
+; vram_mc2pa() instead. Mapping system RAM as VRAM is a coherency bug.
+%define AMD_GUVM_APERTURE_SYSTEM 1
+
 ; psp_gfx_fw_type values for GFX_CMD_ID_LOAD_IP_FW (psp_gfx_if.h)
 %define AMD_PSP_FW_ME      1
 %define AMD_PSP_FW_PFP     2
@@ -100,7 +107,10 @@
 %define BC_FLAGS         168   ; u32, bit0 = enable 40 CU
 %define BC_MAX_CONTEXTS  172   ; u32
 %define BC_GUVM_DESC     176   ; qword ptr to amd_gpuvm_desc (0 = skip mapping)
-%define BC_SIZE          184
+%define BC_STOP_AFTER    184   ; u32: stop after this stage and report success
+                               ; (\\LLMSTOP10/11/12 on the ESP). Lets a cycle
+                               ; bisect instead of wedging at the next step.
+%define BC_SIZE          192
 
 ; parsed firmware header fields (amd_fw_parse output)
 %define FW_UCODE_VERSION 16
@@ -482,6 +492,13 @@ api amd_gpu_bringup
     test eax, eax
     jz .fail10
 
+    ; optional bisect stop: LLMSTOP10 means "everything through CP enable"
+    cmp dword [r12+BC_STOP_AFTER], 10
+    jne .no_stop10
+    mov eax, 0x6A                    ; 6a = stopped after stage 10 by request
+    jmp .out
+.no_stop10:
+
     ; ---- 10b: identity-map firmware + queue memory (if a desc was supplied) ----
     ; Distinct failure code (0x14) and per-step markers: these were previously
     ; indistinguishable from a CP-enable failure, which is how a stage-10 report
@@ -513,7 +530,7 @@ api amd_gpu_bringup
     pop rdi
     mov rdi, [r12+BC_GUVM_DESC]
     mov rdx, rsi
-    xor r8d, r8d
+    mov r8d, AMD_GUVM_APERTURE_SYSTEM
     call amd_gpuvm_map_range          ; firmware lives in system memory
     test eax, eax
     jz .fail_map
@@ -526,7 +543,7 @@ api amd_gpu_bringup
     mov rsi, [r12+BC_MQD_CPU]
     mov rdx, rsi
     mov ecx, 2048
-    mov r8d, 0
+    mov r8d, AMD_GUVM_APERTURE_SYSTEM
     call amd_gpuvm_map_range
     test eax, eax
     jz .fail_map
@@ -534,7 +551,7 @@ api amd_gpu_bringup
     mov rsi, [r12+BC_RING_VA]
     mov rdx, rsi
     mov ecx, [r12+BC_RING_SIZE]
-    mov r8d, 0
+    mov r8d, AMD_GUVM_APERTURE_SYSTEM
     call amd_gpuvm_map_range
     test eax, eax
     jz .fail_map
@@ -542,7 +559,7 @@ api amd_gpu_bringup
     mov rsi, [r12+BC_EOP_VA]
     mov rdx, rsi
     mov ecx, 2048
-    mov r8d, 0
+    mov r8d, AMD_GUVM_APERTURE_SYSTEM
     call amd_gpuvm_map_range
     test eax, eax
     jz .fail_map
@@ -550,7 +567,7 @@ api amd_gpu_bringup
     mov rsi, [r12+BC_RPTR_VA]
     mov rdx, rsi
     mov ecx, 4096
-    mov r8d, 0
+    mov r8d, AMD_GUVM_APERTURE_SYSTEM
     call amd_gpuvm_map_range
     test eax, eax
     jz .fail_map
@@ -565,6 +582,13 @@ api amd_gpu_bringup
     call amd_vm_attach
     test eax, eax
     jz .fail11
+
+    ; optional bisect stop: LLMSTOP11 means "everything through GPUVM attach"
+    cmp dword [r12+BC_STOP_AFTER], 11
+    jne .no_stop11
+    mov eax, 0x6B                    ; 6b = stopped after stage 11 by request
+    jmp .out
+.no_stop11:
 
     ; ---- 12: AQL queue ----
     push rdi
@@ -584,6 +608,11 @@ api amd_gpu_bringup
     mov rax, [r12+BC_RING_VA]
     mov [amd_aql_ring_base], rax
     mov dword [amd_aql_wptr], 0
+    cmp dword [r12+BC_STOP_AFTER], 12
+    jne .all_done
+    mov eax, 0x6C                    ; 6c = stopped after stage 12 by request
+    jmp .out
+.all_done:
     xor eax, eax
     jmp .out
 .fail1:  mov eax, 1

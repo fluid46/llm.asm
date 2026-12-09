@@ -806,6 +806,22 @@ test_bringup:
     lea rbx, [mqd_buf]
     cmp dword [rbx+MQD_AQL_CONTROL], 1
     jne .bad
+
+    ; --- bisect switches: BC_STOP_AFTER must cut the run short and say so ---
+    lea rax, [bringup_ctx]
+    mov dword [rax+BC_STOP_AFTER], 11
+    mov rdi, rax
+    call amd_gpu_bringup
+    cmp eax, 0x6B                    ; stopped after stage 11
+    jne .bad
+    lea rax, [bringup_ctx]
+    mov dword [rax+BC_STOP_AFTER], 10
+    mov rdi, rax
+    call amd_gpu_bringup
+    cmp eax, 0x6A                    ; stopped after stage 10
+    jne .bad
+    lea rax, [bringup_ctx]
+    mov dword [rax+BC_STOP_AFTER], 0
     ret
 .bad:
     lea rdi, [msg_bcstate]

@@ -865,6 +865,27 @@ api amd_early_init
     jz .nopsp
     or dword [amd_bringup_ctx+BC_FLAGS], 4
 .nopsp:
+    ; \LLMSTOP10/11/12 = bisect: run up to that stage, then report and return.
+    lea rdi, [amd_stop10_name]
+    call amd_file_exists
+    test eax, eax
+    jz .ns10
+    mov dword [amd_bringup_ctx+BC_STOP_AFTER], 10
+    jmp .stops_done
+.ns10:
+    lea rdi, [amd_stop11_name]
+    call amd_file_exists
+    test eax, eax
+    jz .ns11
+    mov dword [amd_bringup_ctx+BC_STOP_AFTER], 11
+    jmp .stops_done
+.ns11:
+    lea rdi, [amd_stop12_name]
+    call amd_file_exists
+    test eax, eax
+    jz .stops_done
+    mov dword [amd_bringup_ctx+BC_STOP_AFTER], 12
+.stops_done:
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS], 8
     mov edi, 0xE8
     call amd_boot_marker
