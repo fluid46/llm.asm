@@ -36,6 +36,10 @@
 %define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
 ; CP_HQD_ACTIVE sits inside that window; it is written last, not in order.
 %define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
+%define AMD_CP_HQD_EOP_RPTR         (AMD_GC_BASE_DW + 0x1fd1)
+%define AMD_CP_PQ_WPTR_POLL_CNTL1   (AMD_GC_BASE_DW + 0x1e24)
+%define AMD_HQD_EOP_RPTR_IDX        40          ; 0x1fd1 - 0x1fa9
+%define AMD_HQD_EOP_INIT_FETCHER    (1 << 31)  ; CP_HQD_EOP_RPTR.INIT_FETCHER
 %define AMD_CP_HQD_PQ_DOORBELL_CONTROL (AMD_GC_BASE_DW + 0x1fb8)
 %define AMD_CP_HQD_ACTIVE           (AMD_GC_BASE_DW + 0x1fab)
 %define AMD_HQD_DOORBELL_EN         (1 << 0x1e)
@@ -313,7 +317,7 @@ api amd_hqd_load
     xor ebx, ebx
 .copy:
     cmp ebx, AMD_HQD_BLOCK_REGS
-    jae .activate
+    jae .doorbell
     cmp ebx, AMD_HQD_ACTIVE_IDX      ; left until the end, like amdgpu
     je .skip_active
     mov esi, [r12+rbx*4]
@@ -323,25 +327,42 @@ api amd_hqd_load
 .skip_active:
     inc ebx
     jmp .copy
-.activate:
-    ; "Enable the queue" - must follow the whole block
-    mov esi, [r12 + AMD_HQD_ACTIVE_IDX*4]
-    mov edi, AMD_CP_HQD_ACTIVE
-    call amd_wreg32
+
+    ; The rest of the sequence is kgd_hqd_load()'s, in its order. Getting this
+    ; wrong is why the queue sat ACTIVE with RPTR stuck at 0: measured on the
+    ; board, CP_HQD_ACTIVE=1, CP_HQD_PQ_WPTR_LO=1 (our submit landed) and
+    ; CP_HQD_PQ_RPTR=0 - nothing ever fetched the ring, because the queue's
+    ; fetcher was never started.
 .doorbell:
-    test r14d, r14d
-    jz .no_doorbell
+    ; "Activate doorbell logic before triggering WPTR poll." Unconditional in
+    ; amdgpu; the live reference queue also has DOORBELL_EN set.
     mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     call amd_rreg32
     or eax, AMD_HQD_DOORBELL_EN
     mov esi, eax
     mov edi, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     call amd_wreg32
-.no_doorbell:
+.pollcntl:
+    ; Arm the CP's write-pointer poller for this queue. The poll address itself
+    ; rides along in the MQD block copy.
     test r13d, r13d
-    jz .ok
+    jz .eopfetch
     mov esi, r13d
-    mov edi, (AMD_GC_BASE_DW + 0x1e24)   ; CP_PQ_WPTR_POLL_CNTL1
+    mov edi, AMD_CP_PQ_WPTR_POLL_CNTL1
+    call amd_wreg32
+.eopfetch:
+    ; "Start the EOP fetcher" - the queue does not read the ring until this is
+    ; strobed. CP_HQD_EOP_RPTR.INIT_FETCHER is bit 31.
+    ; Set the bit in the MQD's own eop_rptr rather than clobbering it:
+    ; REG_SET_FIELD(m->cp_hqd_eop_rptr, CP_HQD_EOP_RPTR, INIT_FETCHER, 1).
+    mov esi, [r12 + AMD_HQD_EOP_RPTR_IDX*4]
+    or esi, AMD_HQD_EOP_INIT_FETCHER
+    mov edi, AMD_CP_HQD_EOP_RPTR
+    call amd_wreg32
+.activate:
+    ; "Enable the queue" - last, as in amdgpu
+    mov esi, [r12 + AMD_HQD_ACTIVE_IDX*4]
+    mov edi, AMD_CP_HQD_ACTIVE
     call amd_wreg32
 .ok:
     call amd_hqd_deselect

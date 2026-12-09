@@ -139,6 +139,7 @@ amd_usable_fb_size: resq 1
 amd_aql_ring_base:  resq 1
 amd_aql_doorbell:   resq 1
 amd_aql_wptr:       resq 1
+amd_aql_wptr_poll:  resq 1
 %endif
 resd 1
 gpu_name_ptr: resq 1

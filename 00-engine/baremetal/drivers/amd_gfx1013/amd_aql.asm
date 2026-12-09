@@ -155,6 +155,14 @@ api amd_mqd_init
     shr rax, 32
     mov [rbx+MQD_PQ_RPTR_REPORT_HI], eax
 
+    ; The CP's write-pointer poller reads the wptr from GPU memory (KFD points
+    ; this at the user's wptr). Use the 4 bytes after the rptr report slot: same
+    ; mapped page, and the bring-up already guarantees it is GPU-visible.
+    lea rax, [r10+4]
+    mov [rbx+MQD_PQ_WPTR_POLL_LO], eax
+    shr rax, 32
+    mov [rbx+MQD_PQ_WPTR_POLL_HI], eax
+
     ; EOP ring: base = eop VA >> 8, control EOP_SIZE = log2(eop_dwords) - 2 (<=0xA)
     mov rax, rbp
     shr rax, 8
@@ -199,10 +207,15 @@ api amd_aql_setup
     call amd_mqd_init
     test eax, eax
     jz .fail
-    ; load the HQD window (no doorbell)
+    ; Load the HQD window and arm the write-pointer poller for queue 0. The
+    ; mask bit position is pipe*num_queue_per_pipe + queue; pipe 0 / queue 0 is
+    ; bit 0. Without it the queue goes ACTIVE but the CP never looks at the ring
+    ; (measured: RPTR stayed 0 while our WPTR write landed).
+    lea rax, [r13+4]                  ; r13 = rptr report VA
+    mov [amd_aql_wptr_poll], rax
     lea rdi, [rbx + MQD_HQD_BLOCK_OFF]
-    xor esi, esi                      ; queue mask 0 (no wptr poller)
-    xor edx, edx                      ; doorbell_en = 0
+    mov esi, 1                        ; queue mask: queue 0
+    mov edx, 1                        ; doorbell_en
     call amd_hqd_load
     test eax, eax
     jz .fail                          ; previously ignored: a failed HQD load
@@ -250,6 +263,14 @@ api amd_aql_submit
     xor esi, esi
     mov edi, AMD_CP_HQD_PQ_WPTR_HI_REG
     call amd_wreg32
+    ; Also publish it where the CP's poller reads (identity map, so the GPU VA is
+    ; this same CPU address). KFD's submit path rings a doorbell instead; the
+    ; poller is the doorbell-less equivalent and is what hqd_load arms here.
+    mov rax, [amd_aql_wptr_poll]
+    test rax, rax
+    jz .no_poll
+    mov [rax], r12d
+.no_poll:
     call amd_hqd_deselect
     mov eax, 1
     pop r12

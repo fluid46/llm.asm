@@ -579,10 +579,13 @@ test_hqd_load:
     lea r12, [fake_bar0]
     xor ecx, ecx
 .chk:
-    ; skip the doorbell register: amd_hqd_load ORs DOORBELL_EN into it
+    ; skip the two registers amd_hqd_load deliberately modifies: it ORs
+    ; DOORBELL_EN into the doorbell control and INIT_FETCHER into eop_rptr
     mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     sub eax, AMD_CP_MQD_BASE_ADDR
     cmp ecx, eax
+    je .chk_next
+    cmp ecx, AMD_HQD_EOP_RPTR_IDX
     je .chk_next
     mov eax, AMD_CP_MQD_BASE_ADDR
     add eax, ecx
@@ -622,7 +625,7 @@ test_aql:
     mov ecx, 4096                 ; ring size (1024 dwords -> QUEUE_SIZE 9)
     xor r8d, r8d                  ; vmid 0
     mov r9, 0x0000000400003000    ; eop va
-    mov r10, 0x0000000500004000   ; rptr report va
+    lea r10, [rptr_report_buf]    ; rptr report va (the poller writes here)
     call amd_mqd_init
     test eax, eax
     jz .fail
@@ -656,7 +659,7 @@ test_aql:
     mov ecx, 4096
     xor r8d, r8d
     mov r9, 0x0000000400003000
-    mov r10, 0x0000000500004000
+    lea r10, [rptr_report_buf]
     call amd_aql_setup
     test eax, eax
     jz .fail
@@ -665,20 +668,37 @@ test_aql:
     lea r12, [fake_bar0]
     xor ecx, ecx
 .cmp:
+    ; skip doorbell control and eop_rptr: hqd_load deliberately ORs bits in
+    mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    sub eax, AMD_CP_MQD_BASE_ADDR
+    cmp ecx, eax
+    je .next
+    cmp ecx, AMD_HQD_EOP_RPTR_IDX
+    je .next
     mov eax, AMD_CP_MQD_BASE_ADDR
     add eax, ecx
     mov edx, [r12+rax*4]
     mov eax, [rbx+rcx*4]
     cmp edx, eax
     jne .fail
+.next:
     inc ecx
     cmp ecx, 56
     jb .cmp
-    ; doorbell disabled (en=0)
+    ; doorbell logic must be ARMED (KFD does this unconditionally), and the EOP
+    ; fetcher must have been started - without it the queue never reads the ring
     mov eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
     mov edx, [r12+rax*4]
     test edx, AMD_HQD_DOORBELL_EN
-    jnz .fail
+    jz .fail
+    mov eax, AMD_CP_HQD_EOP_RPTR
+    mov edx, [r12+rax*4]
+    test edx, AMD_HQD_EOP_INIT_FETCHER
+    jz .fail
+    ; and the wptr poller armed for queue 0
+    mov eax, AMD_CP_PQ_WPTR_POLL_CNTL1
+    cmp dword [r12+rax*4], 1
+    jne .fail
 
     ; --- submit advances the write pointer ---
     ; The argument is a dword offset; the hardware field counts 64-byte AQL
@@ -2003,6 +2023,7 @@ amd_usable_fb_size: resq 1
 amd_aql_ring_base:  resq 1
 amd_aql_doorbell:   resq 1
 amd_aql_wptr:       resq 1
+amd_aql_wptr_poll:  resq 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1
@@ -2053,6 +2074,7 @@ pfn_step:           resd 2
 jt_data:            resd 4
 hqd_block:          resd 56
 gfxk_img:           resb 0x100
+rptr_report_buf:    resd 4
 m2_va_tab:          resq 4
 m2_desc:            resq 6
 align 4096
