@@ -88,7 +88,7 @@ amd_kern_ptr:       resq 1
 amd_kern_len:       resq 1
 amd_kern_payload:   resq 2
 amd_fw_payload:     resq 2
-amd_bringup_ctx:    resb 160
+amd_bringup_ctx:    resb 192
 amd_bringup_stage:  resd 1
 amd_early_done:     resd 1
 amd_fb_bar:         resq 1
