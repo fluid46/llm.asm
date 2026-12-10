@@ -364,3 +364,24 @@ The one thing worth doing before the next cycle, and it is 30 seconds of operato
 confirm the doorbell address the image computes. Image `310e1a92` records it as dump fact
 `0xF0000`; if it reads `0xd0000000` the fallback worked, and if it reads 0 the pointer is
 still invalid and the cycle would be the fourth in a row testing nothing.
+
+## ~16:25Z: pre-risk dump attempted, reverted (segfaults the host test)
+
+Goal: capture the M2 evidence *before* the risky BAR2 store, so a bus stall there cannot
+lose the dump that answers "did the queue ever fetch".
+
+Attempt: call `amd_reg_dump(6)` inside `amd_aql_submit` just before the doorbell write.
+
+Result: **the host smoke test segfaults.** `amd_reg_dump` needs state the submit path does
+not have (it is written for the bring-up context, and the test harness does not provide the
+ESP volume handle it writes through). Reverted via `git stash`; the tree is back to
+`16d90995`, tests green.
+
+Lesson, and it is the same one as the last three: the host tests caught this in seconds,
+which is exactly why the change should never have been written without running them first.
+The idea is still sound - the right form is probably to snapshot the facts to *memory* (the
+dump words are already populated) and have the failure path write them, rather than calling
+the ESP-writing dump from the submit path.
+
+**Not retried.** This would be the fourth change in a row to break something, and the
+next cycle's markers (0x8F4/0x8F5) already make a doorbell wedge attributable without it.
