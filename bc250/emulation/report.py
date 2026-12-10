@@ -39,6 +39,25 @@ OFFSET_HEADER = os.path.join(KERNEL_REFS, "gc_10_1_0_offset.h")
 # with its own bring-up (invalidate ACK bits, CSB address, GRBM_STATUS) are in
 # KNOWN_DIFFS instead, because they are history, not truth.
 EXPECT = {
+    # Measured on the working GPU with a live MEC queue (2026-12-10). These are the
+    # values our MQD builder must reproduce; they were derived by hand once and are
+    # checked automatically from here on.
+    "CP_HQD_IB_CONTROL": {
+        "value": 0x00300000,
+        "why": "3 << MIN_IB_AVAIL_SIZE(20), kfd_mqd_v10.c update_mqd",
+    },
+    "CP_HQD_EOP_CONTROL": {
+        "value": 0x00000008,
+        "why": "min(0xA, ffs(eop_dwords)-2) = 8 for a 2 KiB EOP ring",
+    },
+    "CP_HQD_PERSISTENT_STATE": {
+        "value": 0x0BE05301,
+        "why": "PRELOAD_REQ | PRELOAD_SIZE=0x53 | the six QOS/switch bits (\\LLMQOS)",
+    },
+    "CP_HQD_VMID": {
+        "value": 0x00000000,
+        "why": "our queue runs in vmid 0, as the reference KIQ does",
+    },
     "GCVM_CONTEXT0_CNTL": {
         "value": 0x007FFE01,
         "why": "ENABLE_CONTEXT, depth 0, every protection fault (gfxhub_v2_1)",

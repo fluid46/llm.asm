@@ -58,7 +58,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [ ] 6. Audit the AQL packet we emit against the AQL spec (64-byte header: kind=2,
       dims, workgroup, grid, kernel_object, kernarg_address, completion_signal,
       packet header). Host-test the field placement against the spec layout.
-- [ ] 7. Add the newly measured live values to `bc250/emulation/report.py` EXPECT
+- [x] 7. Add the newly measured live values to `bc250/emulation/report.py` EXPECT
       (IB_CONTROL=0x00300000, EOP_CONTROL=8, PERSISTENT_STATE, DOORBELL offset 6)
       so future captures are checked against them automatically.
 - [ ] 8. Read the KFD user-queue path once more and write down **exactly** what a
