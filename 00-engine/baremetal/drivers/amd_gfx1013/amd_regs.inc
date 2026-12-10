@@ -77,8 +77,11 @@ default rel
 %define AMD_LOC_GB_ADDR_CONFIG                0x13de
 %define AMD_LOC_CP_MEC_CNTL                   0x0e2d
 %define AMD_LOC_CP_STAT                        0x0f40
-%define AMD_LOC_CP_HQD_ACTIVE                 0x0e77
-%define AMD_LOC_CP_MEC_RS64_CNTL              0x0e18
+; CP_HQD_ACTIVE is in the HQD block at GC local 0x1fab (absolute 0x320b). This
+; define used to read 0x0e77, which is not any gfx10.1 register; it was dead (the
+; HQD code uses its own AMD_CP_HQD_ACTIVE in amd_vm.asm), so it never hurt, and
+; tests/reg_offsets.py only caught it once it checked local offsets too.
+%define AMD_LOC_CP_HQD_ACTIVE                 0x1fab
 
 ; --- GC absolute (dwords) ---
 %define AMD_MM_CC_GC_SHADER_ARRAY_CONFIG      (AMD_GC_BASE_DW + AMD_LOC_CC_GC_SHADER_ARRAY_CONFIG)

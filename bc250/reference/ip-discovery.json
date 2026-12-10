@@ -1,0 +1,58 @@
+{
+  "_what": "IP block base addresses for the BC-250 (1002:13fe, GC 10.1.3) as reported by the GPU's own IP discovery table. Every absolute MMIO dword offset in 00-engine/baremetal/drivers/amd_gfx1013 is base_address[segment] + mmOFFSET from the AMD register headers, so these bases are the half of the address that no header contains.",
+  "_captured": "2026-12-08, live board, Linux + amdgpu, read-only",
+  "_command": "sudo umr -ddt   # -ddt prints the IP discovery table; umr must be told the asic: umr -i 0 --dump-discovery-table",
+  "_cross_checks": [
+    "gc.base[0]=0x1260 makes CC_GC_SHADER_ARRAY_CONFIG (mm 0x100f) land at 0x226f, which matches the community tooling's '0x0226f' and our own read of 0xfff80000 / 0xffe00000 at that dword.",
+    "gc.base[1]=0xa000 is why every RLC_*/CP_*/GRBM_GFX_INDEX register in the headers carries _BASE_IDX 1; using 0x1260 for them was a real bug (registers read back as 0 or hung).",
+    "mp0.base=0x16000 puts mmMP0_SMN_C2PMSG_64 (0x0080) at dword 0x16080, which reads 0x80000000 (sOS answering) on the cold board and is written successfully by our own image.",
+    "thm.base=0x16600 puts mmTHM_TCON_CUR_TMP (0x0000) at 0x16600, which decodes to a plausible 45 C on the live board.",
+    "mmio_bar=5 is not from IP discovery: amdgpu_device.c maps rmmio from pci_resource_start(pdev, 5) for every asic >= CHIP_BONAIRE, and the kernel log on this board prints 'register mmio base: 0xFE800000 size: 524288'."
+  ],
+  "_notes": "Segments are the SOC15 base_address[] array for the GC block; segment 2 (0x2402c00) is present on the part but no register in this driver lives there.",
+  "device": "1002:13fe",
+  "ip_versions": {
+    "GC": "10.1.3",
+    "PSP": "11.0.8",
+    "THM": "11.0.2",
+    "MMHUB": "2.0",
+    "HDP": "5.0",
+    "SDMA": "5.0"
+  },
+  "mmio_bar": 5,
+  "mmio_bar_start": "0xfe800000",
+  "mmio_bar_size": "0x80000",
+  "gc": {
+    "base": ["0x1260", "0xa000", "0x2402c00"],
+    "evidence": "umr -ddt (V)"
+  },
+  "mp0": {
+    "base": "0x16000",
+    "evidence": "umr -ddt (V); confirmed by C2PMSG_64 reading 0x80000000 from our own MMIO writes/reads (V)"
+  },
+  "thm": {
+    "base": "0x16600",
+    "evidence": "umr -ddt (V)"
+  },
+  "hdp": {
+    "base": "0x0f20",
+    "evidence": "umr -ddt (V)"
+  },
+  "mmhub": {
+    "base": "0x1a000",
+    "evidence": "umr -ddt (V)"
+  },
+  "osssys": {
+    "base": "0x10a0",
+    "evidence": "umr -ddt (V)"
+  },
+  "smuio": {
+    "base": "0x16800",
+    "evidence": "umr -ddt (V)"
+  },
+  "sdma": {
+    "base0": "0x1260",
+    "base1": "0xa000",
+    "evidence": "umr -ddt (V)"
+  }
+}
