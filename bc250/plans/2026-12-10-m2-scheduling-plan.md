@@ -1,0 +1,138 @@
+# M2 gate: why the queue never fetches — plan for the next hardware session
+
+Written 2026-12-10 after six cycles. Format follows
+`plans/2026-12-09-board-cycle-plan.md`: evidence tags per claim, gaps ranked by what
+blocks the gate, then cycles with a decision tree.
+
+**[V]** measured on this board or read from the kernel source · **[H]** host-verified
+· **[?]** unverified.
+
+---
+
+## 0. Where the port actually is
+
+| stage | state |
+|---|---|
+| bring-up 0-12 | **[V]** completes, `\LLMBOOT.DAT = 0xf000`, ~50 s |
+| PSP / RLC / CP | **[V]** `RLC_CNTL=1`, `RLC_GPM_STAT=0x00b40016`, `CP_STAT=0`, `CP_MEC_CNTL=0` |
+| GPUVM map + attach | **[V]** `GCVM_CONTEXT0_CNTL=0x007ffe01`, PT base with VALID bit |
+| AQL queue load | **[V]** `CP_HQD_ACTIVE=1`, `PQ_CONTROL=0x08084509`, `PQ_BASE` = our ring, `PQ_WPTR_LO=1`, `CP_HQD_ERROR=0` |
+| **CP fetch** | **[V] never happens**: `CP_HQD_PQ_RPTR=0`, `CP_PQ_STATUS.DOORBELL_UPDATED=0`, and the rptr word the CP writes into our memory stays 0 (`\LLMR7.DAT` `0xF0004`) |
+| M2 gate | **[?]** blocked on the fetch |
+
+## 1. Closed, by measurement (do not reopen)
+
+| hypothesis | how it died |
+|---|---|
+| CP wptr poller wakes the queue | **[V]** on the working GPU `CP_PQ_WPTR_POLL_CNTL = 0` (`EN=0`, `POLL_ACTIVE=0`) and `_CNTL1 = 0`. Nothing uses it |
+| the submit just needs a real doorbell | **[V]** the doorbell path ran: `DOORBELL_CONTROL=0x4000000a`, `CP_PQ_STATUS=2`, `BAR2=0xd0000000` (lspci agrees), `CP_HQD_ERROR=0` — still no fetch, and no doorbell update registered |
+| the MEC needs `MAP_QUEUES` / a KIQ first | **[V] withdrawn.** `gfx_v10_0_kiq_init_queue()` (gfx_v10_0.c:7151) brings up amdgpu's own MEC queue with `amdgpu_ring_init_mqd` + `kiq_init_register`, i.e. direct HQD writes, and never maps it. `MAP_QUEUES` is the KFD user-queue/HWS path, optional for us |
+| `RPTR_BLOCK_SIZE` should be 9 | **[V] no.** 9 is `gfx_v10_0.c`'s PM4-ring formula; `kfd_mqd_v10.c:166` uses 5 for AQL, which is what we build |
+
+## 2. Open candidates, ranked by (probability × cheapness to settle)
+
+Each is a way a queue that is *described* fails to be *scheduled*.
+
+1. **The MEC's own EOP/HPD buffer is not set up.** **[?]** `gfx_v10_0_mec_init()`
+   gives the MEC an EOP buffer of its own (`adev->gfx.mec.hpd_eop_obj`) before any
+   queue runs; our MQD points `EOP_BASE` at a buffer we chose. If the MEC's
+   scheduler needs its own HPD EOP to run at all, every queue we load will sit
+   inert — which is exactly the symptom. **Cost to settle: source reading, zero
+   cycles.**
+2. **`RLC_CP_SCHEDULERS` is never written.** **[V]** `gfx_v10_0_kiq_setting()`
+   writes it: `(me<<5)|(pipe<<3)|queue`, with `|0x80` to enable, "tell RLC which is
+   KIQ queue". We have never touched this register. Whether a non-KIQ queue needs
+   its own slot is the question. **Cost: source reading, then one cycle.**
+3. **We strobe `CP_HQD_EOP_RPTR.INIT_FETCHER`; the kernel-queue path does not.**
+   **[V]** `kiq_init_register` omits it; `kgd_hqd_load` (KFD user queue) has it. We
+   borrowed the KFD form. If the kernel form is right for us, the strobe is not
+   harmless. **Cost: one cycle, ideally combined with 2.**
+4. **Our MQD was validated against the wrong builder.** **[V]** checked against
+   `kfd_mqd_v10.c` (KFD user queue), never against `amdgpu_ring_init_mqd` (kernel
+   compute queue — the closest working analogue). PM4/AQL differences are
+   legitimate; any others are bugs. **Cost: source reading, zero cycles.**
+5. **MEC queue slot not allocated.** **[?]** `CP_MAX_CONTEXT=7` was read, but
+   nothing verifies that ME1/pipe0/queue0 is a slot the MEC will schedule, as
+   opposed to one we merely programmed. **Cost: needs a live AQL queue to compare
+   (see 3.2).**
+6. **Doorbell index.** **[V]** the working queue uses index 3 (field 6, byte 24);
+   we chose 1. Both are inside the MEC range, so this is unlikely to matter —
+   listed for completeness, cheap to match.
+
+## 3. How to settle them, cheapest first
+
+### 3.1 Source diff against the closest working example — **[?] → zero cycles**
+
+`gfx_v10_0_kiq_init_queue` / `amdgpu_ring_init_mqd` / `gfx_v10_0_mec_init` are the
+working analogues of what we do. Diff field by field against `amd_aql.asm` and
+`amd_hqd_load`. This technique found every real bug in this port so far; candidates
+1, 2 and 4 are all answerable this way, and candidate 1 in particular would explain
+the symptom completely.
+
+Deliverable: a table "our value / kernel value / why it differs", committed, plus
+whichever changes are justified.
+
+### 3.2 A live AQL queue as the oracle — **needs a normal Linux boot, zero GPU cycles**
+
+`bc250/tools/kfd_aql_probe.c` (written, compile-clean) creates a real AQL queue
+through `/dev/kfd` and holds it while `umr --sbank` reads the HQD. That is a queue
+that *works*, on this exact silicon, in the same AQL mode we use — the strongest
+evidence obtainable, and it needs no EFI boot.
+
+Blocked only by the board being on `Linux-no-amdgpu` (`/dev/kfd` absent).
+
+**The risk, stated plainly:** the GPU has not been probed by amdgpu since our image
+last ran on it, and the cmdline carries `nowatchdog`, so a hang during amdgpu's
+probe is a power cycle. That is precisely the failure the safe default exists to
+prevent, so it must not be walked into casually.
+
+**Mitigation (small, reuses existing machinery):** add `\LLMTCOHOLD` to the image —
+arm the TCO at exit with a long timeout (~180 s) and do **not** disarm — then
+chainload. If amdgpu hangs in probe, the TCO resets the SoC by itself; if the boot
+succeeds, the guard service clears the timer well before it expires. That converts
+"boot amdgpu and hope" into a bounded risk, and it is the only reason a normal boot
+is acceptable at all right now.
+
+### 3.3 Then one guided cycle
+
+Only after 3.1 and 3.2. The changes justified by them, not a guess.
+
+## 4. What this plan does *not* do
+
+- No KIQ. Withdrawn in §1.
+- No more poller writes.
+- No more MQD value tuning by inference: the MQD matches `kfd_mqd_v10.c` field for
+  field, and the remaining difference will come from the source diff or the live
+  oracle, not from reasoning.
+- No 40 CU / CSB / MEC2 work. All post-M2.
+
+## 5. Cycle definition and decision tree (for 3.3, when we get there)
+
+| | |
+|---|---|
+| change | only what 3.1/3.2 justify |
+| ESP | `\LLMM2 \LLMPSP \LLMCPUCODE` + whatever the change needs |
+| expect (success) | `\LLMBOOT.DAT = 0x8f9` with payload `0x324D403035324342`; `\LLMFAIL.DAT` absent |
+| expect (likely) | `0x0c` again, with `\LLMR7.DAT` `0xF0004` telling us whether the CP touched the ring |
+
+Decision tree:
+- `RPTR` moves, `CP_HQD_ERROR=0`, completion signal set → M2 met, go to rung 2 (one
+  real kernel vs a CPU reference, `k_gemv_q8_0`).
+- `RPTR` moves, no completion → the queue is scheduled; the packet or the
+  completion address is wrong. Check `CP_HQD_ERROR`, then the AQL header.
+- `CP_HQD_ERROR != 0` → the CP is reporting a queue fault; decode it before
+  anything else. This is the first cycle in which that register can speak.
+- nothing changes at all → the queue is still not scheduled; go back to 3.1 with
+  the *other* candidates, in particular `RLC_CP_SCHEDULERS`.
+- wedge in `hqd_load` → the per-step markers `0x8e7`-`0x8ea` name the write.
+
+## 6. Order of work
+
+1. **3.1 source diff** (no hardware). Candidates 1, 2, 4.
+2. **3.2 setup**: `\LLMTCOHOLD` + guard disarm. One image build, host-tested.
+3. **3.2 oracle**: boot normal Linux under TCO-hold, run the KFD probe, capture the
+   live AQL queue. Then `safe-default` back on.
+4. **3.3 one cycle** with the justified change.
+
+Steps 1 and 2 are safe and offline. Step 3 is the only one carrying the amdgpu-probe
+risk, and it is bounded by the TCO.
