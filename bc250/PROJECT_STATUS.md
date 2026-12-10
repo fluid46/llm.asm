@@ -19,8 +19,9 @@ stands. Update it at every meaningful milestone and commit it.
   documents every block the driver touches — name → BAR5 dword → live value → cold
   value → what we write → the kernel statement that programs it — with the umr
   commands that reproduce the capture.
-  `00-engine/baremetal/tests/reg_offsets.py` now checks **142** register facts
-  (70 absolute offsets, 39 local offsets, 23 bitfields, 10 IP block bases) against the AMD headers and the live IP discovery table, **0 mismatches**,
+  `00-engine/baremetal/tests/reg_offsets.py` now checks **146** register facts
+  (74 absolute offsets, 39 local offsets, 23 bitfields, 10 IP block bases) against
+  the AMD headers and the live IP discovery table, **0 mismatches**,
   and fails on any define it cannot explain. That found and removed a bogus
   `CP_HQD_ACTIVE` offset (`0x0e77`) and a `CP_MEC_RS64_CNTL` define for a register
   gfx10 does not have.
@@ -32,10 +33,30 @@ stands. Update it at every meaningful milestone and commit it.
   **requires a doorbell** (`gfx_v10_0_ring_set_wptr_compute()` writes nothing
   without one), so our MMIO `CP_HQD_PQ_WPTR_LO` submit is not a mechanism amdgpu
   has. The doorbell-free alternative is the CP's own wptr poller
-  (`CP_PQ_WPTR_POLL_CNTL`), which is the next cycle. Also open: `RPTR_BLOCK_SIZE`
-  (5 in KFD's builder, 9 on the live queue) and whether stages 6-8 should run at
-  all now that the PSP already loads the CP images. See
-  `reference/bringup-sequence.md`.
+  (`CP_PQ_WPTR_POLL_CNTL`) — but note that **amdgpu never sets that register's EN
+  bit anywhere**, so it is an experiment, not a precedent. Both paths are in the
+  tree behind flags: `\LLMDOORBELL` (BAR2, the supported route) and `\LLMPOLLER`.
+  See `reference/submit-path.md`, which cites the kernel for every step.
+- **Resolved offline (2026-12-10):** `RPTR_BLOCK_SIZE` is **5, not 9**. The 9 on the
+  live queue belongs to a kernel PM4 ring (`gfx_v10_0.c:6991` computes
+  `order_base_2(page/4)-1`); KFD's AQL user-queue builder sets 5
+  (`kfd_mqd_v10.c:166`). We build a user AQL queue, so 5 is correct and changing it
+  would have been a regression. The smoke test now asserts the whole 32-bit
+  value (`0x08084509`, which live silicon also reported) plus `IB_CONTROL` and
+  `EOP_CONTROL`. Whether stages 6-8 should run is now a flag (`\LLMCPUCODE`,
+  default off, matching the kernel's PSP-mode behaviour).
+- **Recovery gates (2026-12-10, offline):** the last power cycle was spent, so the
+  rule is now **no GPU image is deployed until the board can recover itself**, and
+  that is checked mechanically rather than remembered. `bc250-cycle.sh safe-default
+  on` makes the amdgpu-free entry the bootloader default with
+  `remember_last_entry: no`, so recovery no longer depends on the payload writing
+  an EFI variable before it touches the GPU (a fault before that write looped the
+  image forever). `bc250-preflight.sh` fails on any missing piece, including a
+  watchdog that has never been *observed* to fire; `bc250-deploy.sh` refuses to
+  deploy unless it passes; `bc250-guard.service` re-asserts the invariants every
+  boot. The logic is itself tested offline — `bc250/tools/test-recovery.sh`, 10
+  fixtures, which found a real hole in the first version of the amdgpu check.
+  Protocol and reasoning: `HARDWARE_LOG.md` (preamble).
 - **Audit (2026-12-09, offline):** twelve defects found and fixed, including
   every MQD offset being 4 bytes low (the HQD window starts at 0x200, not 0x1FC),
   the AQL write pointer being written in dwords instead of 64-byte packets, the
