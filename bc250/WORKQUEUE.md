@@ -288,6 +288,15 @@ smoke + PSP sim PASS, 78/40/23/10 register facts with 0 mismatches, kernels PASS
 10/10. Two known non-green items documented with reasons (9 absolute-relocation warnings,
 and report.py's RLC_CGCG_CGLS_CTRL mismatch deliberately left loud).
 
+## ~13:10Z: the nine warnings are correct handling, not a defect
+
+Checked the relocation types: 5 `abs-qword` (64-bit absolute, required because ImageBase
+0x180000000 is above 4 GiB) and 4 `rel-dword` (PC-relative, position-independent by
+construction). Object inspection confirms there is **no 32-bit absolute relocation**
+anywhere - which matters, because one would silently truncate an address above 4 GiB.
+So the warnings are right-behaviour, and the only real constraint stays "the loader must
+honour the preferred base". Appended to `reference/efi-image-relocations.md`.
+
 ## ~13:00Z: relocation warnings explained (new reference doc)
 
 The nine `absolute section-crossing relocation` warnings are the symptom of a real

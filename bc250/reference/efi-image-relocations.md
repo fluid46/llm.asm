@@ -37,3 +37,21 @@ non-relocatable PE32+" is a real constraint on how the image may be launched - a
 the reason the QEMU+OVMF path in `plans/2026-12-10-efi-under-linux.md` must be validated
 by an actual boot rather than assumed to work, since OVMF's loader behaviour is not
 guaranteed to match this board's firmware.
+
+## Are the nine warnings dangerous? No — checked 2026-12-10
+
+The build reports exactly two kinds:
+
+| warning | count | verdict |
+|---|---|---|
+| `reloc-abs-qword` (64-bit absolute) | 5 | **legitimate.** `ImageBase = 0x180000000` is above 4 GiB, so absolute references to labels *must* be 64-bit. These are the ones doing it correctly |
+| `reloc-rel-dword` (32-bit PC-relative) | 4 | **legitimate.** A PC-relative displacement is position-independent by construction; its width does not depend on where the image lands |
+
+A check of the objects for relocation types confirms there is **no 32-bit absolute
+relocation** anywhere (`R_X86_64_PC32` and `R_X86_64_64` only). That matters because a
+32-bit absolute reference would silently truncate an address above 4 GiB — this image
+avoids exactly that.
+
+So the warnings are the *correct* handling of a high ImageBase, not a defect. The only
+real risk remains the one already stated: the loader must honour the preferred base, since
+there is no `.reloc` table to fix things up if it does not.
