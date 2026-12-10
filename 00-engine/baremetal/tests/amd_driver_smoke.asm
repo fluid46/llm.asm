@@ -2161,7 +2161,7 @@ amd_psp_req_ptr:    resq 1
 amd_psp_req_len:    resq 1
 amd_psp_req_type:   resd 1
 amd_psp_req_mode:   resd 1
-amd_psp_fw_flag_name: dw 0,0
+amd_psp_fw_flag_name: resw 1
 amd_psp_tmr_ptr:    resq 1
 amd_psp_fwcopy_ptr: resq 1
 amd_psp_fwcopy_gpuva: resq 1
@@ -2170,7 +2170,7 @@ gpuvm_desc:         resq 6
 walk_out:           resq 3
 pfn_fail:           resd 2
 pfn_walkrc:         resd 2
-align 4096
+alignb 4096
 pfn_arena:          resb 16*4096
 pfn_out:            resq 3
 pfn_step:           resd 2
@@ -2180,11 +2180,11 @@ gfxk_img:           resb 0x100
 rptr_report_buf:    resd 4
 m2_va_tab:          resq 4
 m2_desc:            resq 6
-align 4096
+alignb 4096
 m2_arena:           resb 16*4096
 m2_img:             resb 0x2000
 m2_pool:            resb 0x900000
-align 4096
+alignb 4096
 cap_arena:          resb 512*1024
 kernfind_out:       resd 3
 mqd_buf:            resb 2048
