@@ -1,3 +1,45 @@
+# CORRECTION (2026-12-10 05:20Z) — this document describes the WRONG MACHINE
+
+Read this before anything else in the file.
+
+The design agent inspected the **local host**, not the BC-250, and concluded "this
+board has no AMD GPU at all; 01:00.0 is a Samsung NVMe SSD; the only GPU is an NVIDIA
+GA104". That is this workstation. The board is a different machine and was verified
+over ssh immediately after:
+
+```
+bc250@192.168.50.222:
+  01:00.0 VGA compatible controller: AMD/ATI Cyan Skillfish [BC-250] [1002:13fe]
+  /dev/kfd present
+  amdgpu loaded
+  /sys/class/watchdog/watchdog0/state = active   (wd.sh running)
+
+this host (for contrast):
+  01:00.0 Non-Volatile memory controller: Samsung NVMe SSD
+  07:00.0 VGA compatible controller: NVIDIA GA104 [RTX 3060 Ti]
+```
+
+So the premises to discard from the sections below: "no AMD GPU", "01:00.0 is an
+NVMe disk", "amdgpu is not loaded", "/dev/kfd is absent", "VFIO passthrough is
+hardware-gated", and "the reset file would reset the boot disk". None apply to the
+board. VFIO passthrough of a real AMD GPU IS possible there.
+
+What still stands, because it is about the technique rather than the machine: the
+comparison of mechanisms (OVMF+VFIO vs emulation vs userspace harness), the caution
+that FLR is unreliable on modern AMD GPUs, that amdgpu unbind/rebind is a documented
+host hang, and that Stage 1 (QEMU+OVMF running the real .EFI against an emulated GPU)
+is 100% safe and worth doing as a UEFI-fidelity check.
+
+Also resolved: the "watchdog discrepancy" the agent raised is not a discrepancy.
+`nowatchdog` on the cmdline disables the kernel's lockup *detectors*; it does not
+disable the FCH TCO or the sp5100_tco device. `wd.sh` holds /dev/watchdog and the
+state is `active`.
+
+The unverified-by-design parts above must be re-derived against the real board before
+use, and any command in them that names a PCI address or a device must be re-checked.
+
+---
+
 # Run the BC-250 UEFI GPU driver under Linux — design
 
 **Status:** design only. No packages installed, no amdgpu unbind/reload, no `/dev/mem`, no image executed, no board state changed.
