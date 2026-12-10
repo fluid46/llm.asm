@@ -54,6 +54,8 @@ REGS = [
     ("CP_HQD_EOP_CONTROL",           GC0 + 0x1FD0, []),
     ("CP_HQD_PQ_WPTR_LO",            GC0 + 0x1FDF, []),
     ("CP_HQD_PQ_WPTR_HI",            GC0 + 0x1FE0, []),
+    ("CP_PQ_WPTR_POLL_CNTL",         GC0 + 0x1E23, [("PERIOD", 0xFF, 0), ("POLL_ACTIVE", 1 << 30, 30), ("EN", 1 << 31, 31)]),
+    ("CP_PQ_STATUS",                 GC0 + 0x1E58, [("DOORBELL_UPDATED", 1, 0), ("DOORBELL_ENABLE", 1 << 1, 1)]),
     ("GCVM_CONTEXT0_CNTL",           GC0 + 0x1620, [("enable", 1, 0), ("depth", 0x6, 1)]),
     ("GCVM_CONTEXT0_PT_LO32",        GC0 + 0x168B, []),
     ("GCVM_INVALIDATE_ENG0_REQ",     GC0 + 0x1643, []),

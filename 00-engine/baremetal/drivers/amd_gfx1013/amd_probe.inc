@@ -865,6 +865,16 @@ api amd_early_init
     jz .nopsp
     or dword [amd_bringup_ctx+BC_FLAGS], 4
 .nopsp:
+    ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
+    ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately
+    ; does not do this, because LOAD_IP_FW already placed the images. Turn it on
+    ; to find out which of the two actually makes the MEC answer.
+    lea rdi, [amd_cpucode_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nocpucode
+    or dword [amd_bringup_ctx+BC_FLAGS], 8
+.nocpucode:
     ; \LLMSTOP10/11/12 = bisect: run up to that stage, then report and return.
     lea rdi, [amd_stop10_name]
     call amd_file_exists

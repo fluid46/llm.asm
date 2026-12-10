@@ -56,6 +56,16 @@ committed live captures. It re-ranks the suspects and corrects two beliefs:
    Expect: `POLL_ACTIVE=1` on readback, then `CP_HQD_PQ_RPTR` advancing, then the
    completion signal and marker `0x8f9` + `0x324D403035324342`.
 
+   **In the tree, not yet deployed (image `fea0041f`).** Writing this exposed the
+   actual gap: `kgd_hqd_load` only touches the per-queue *mask* (our `_CNTL1`
+   write), but the poller has to be enabled globally first —
+   `CP_PQ_WPTR_POLL_CNTL.EN` (bit 31) with a period in `[7:0]`. We had never
+   written that register at all, so the mask armed a poller that was switched
+   off. It is now written before the mask, and both `CP_PQ_WPTR_POLL_CNTL`
+   (`EN`, `POLL_ACTIVE`) and `CP_PQ_STATUS` (`DOORBELL_*`) are in the register
+   dump, so the cycle reports whether the poller took instead of leaving it to
+   inference.
+
 2. **If RPTR still never moves: `RPTR_BLOCK_SIZE = 9`.** KFD's AQL builder uses 5,
    the live working queue holds 9 (`CP_HQD_PQ_CONTROL = 0xf030890a`). One constant,
    one boot. (`report.py --fields CP_HQD_PQ_CONTROL` prints the reference decode.)
@@ -72,6 +82,10 @@ committed live captures. It re-ranks the suspects and corrects two beliefs:
    disabled**. If the MEC answers and the queue loads, the PSP's load was
    sufficient, stages 6-8 were a red herring, and the "MEC has no microcode"
    theory dies. If it fails differently, that is information too.
+
+   **This is now the default**: stages 6-8 run only when `\LLMCPUCODE` exists in
+   the ESP root, which matches the kernel (it skips them in PSP mode). No rebuild
+   is needed either way — just create or delete the file.
 
 5. **Get an AQL reference queue** to settle the AQL-only `CP_HQD_PQ_CONTROL` fields
    (SLOT_BASED_WPTR, NO_UPDATE_RPTR, QUEUE_FULL_EN) and the doorbell offset

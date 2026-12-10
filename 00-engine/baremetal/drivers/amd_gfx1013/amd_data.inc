@@ -70,6 +70,7 @@ amd_psp_fw_flag_name: dw __utf16__(`LLMPSPFW`),0
 ; Bisect switches: present in the ESP root => stop the bring-up after that stage
 ; and report 0xf06a/0x6b/0x6c instead of pushing into the next risky step.
 amd_m2_flag_name:   dw __utf16__(`LLMM2`),0
+amd_cpucode_name:   dw __utf16__(`LLMCPUCODE`),0
 amd_stop10_name:    dw __utf16__(`LLMSTOP10`),0
 amd_stop11_name:    dw __utf16__(`LLMSTOP11`),0
 amd_stop12_name:    dw __utf16__(`LLMSTOP12`),0
@@ -110,6 +111,7 @@ amd_regdump_tab:
     ; we wrote says whether the doorbell-less submit landed at all.
     dd 0x0320c, 0x03211, 0x03213, 0x03218, 0x0321a, 0x0323f, 0x03240
     dd 0x0322e, 0x03230                                            ; CP_HQD_VMID, PQ_BASE, PQ_RPTR, PQ_DOORBELL_CONTROL, PQ_CONTROL, PQ_WPTR_LO/HI, EOP_BASE, EOP_CONTROL
+    dd 0x03083, 0x030b8                                            ; CP_PQ_WPTR_POLL_CNTL (EN/POLL_ACTIVE), CP_PQ_STATUS (DOORBELL_*)
 amd_regdump_tab_end:
 amd_regdump_n:      dd (amd_regdump_tab_end - amd_regdump_tab) / 4
 amd_regdump_name:   dw __utf16__(`\LLMR0.DAT`),0

@@ -404,13 +404,16 @@ api amd_gpu_bringup
     call amd_boot_marker
 
 .s6:
-    ; Stages 6-8 run in BOTH modes. With PSP loading, amdgpu skips them because
-    ; its RLC autoload moves the CP images into place; AUTOLOAD_RLC is never sent
-    ; on this board (autoload_supported = false), so the PSP only staged the
-    ; images in TMR and nothing has written the MEC's instruction RAM. Measured
-    ; consequence: the MEC register block does not answer at all - a read of
-    ; CP_HQD_* with ME1 selected hung the bus, while ME0 reads returned 0, and
-    ; the whole HQD block read back as zeros.
+    ; Stages 6-8 stream the CP/MEC microcode into the instruction RAMs from the
+    ; EFI image. Opt-in via \LLMCPUCODE, because the reference does NOT do this
+    ; in PSP mode: amdgpu skips its CP ucode load precisely because LOAD_IP_FW
+    ; already placed the images. Our earlier reading - "the MEC was dead, so
+    ; stages 6-8 must be what revived it" - is unsupported: two things changed in
+    ; that cycle (these stages AND the GPUVM page-table VALID bit), and a VA the
+    ; CP uses for its own instruction fetch does not resolve until GPUVM is
+    ; valid. The flag exists so one cycle settles it instead of an argument.
+    test dword [r12+BC_FLAGS], 8      ; \LLMCPUCODE present?
+    jz .s9
     ; ---- 6: PFP ----
     push rdi
     mov edi, 0x86

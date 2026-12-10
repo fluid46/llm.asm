@@ -38,6 +38,11 @@
 %define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
 %define AMD_CP_HQD_EOP_RPTR         (AMD_GC_BASE_DW + 0x1fd1)
 %define AMD_CP_PQ_WPTR_POLL_CNTL1   (AMD_GC_BASE_DW + 0x1e24)
+%define AMD_CP_PQ_WPTR_POLL_CNTL    (AMD_GC_BASE_DW + 0x1e23)
+%define AMD_CP_PQ_STATUS            (AMD_GC_BASE_DW + 0x1e58)
+%define AMD_POLL_EN                 (1 << 31)
+%define AMD_POLL_ACTIVE             (1 << 30)
+%define AMD_POLL_PERIOD             0x10     ; PERIOD[7:0], poll interval
 %define AMD_HQD_EOP_RPTR_IDX        40          ; 0x1fd1 - 0x1fa9
 %define AMD_HQD_EOP_INIT_FETCHER    (1 << 31)  ; CP_HQD_EOP_RPTR.INIT_FETCHER
 %define AMD_CP_HQD_PQ_DOORBELL_CONTROL (AMD_GC_BASE_DW + 0x1fb8)
@@ -355,9 +360,20 @@ api amd_hqd_load
     mov edi, 0x8E8                   ; marker: about to arm the wptr poller
     call amd_boot_marker
     pop rdi
+    ; The poller has to be ENABLED globally before a per-queue mask means
+    ; anything: CP_PQ_WPTR_POLL_CNTL.EN (bit 31) with a poll period in [7:0].
+    ; Arming CNTL1 alone leaves it inert, which matches what we saw - the queue
+    ; went ACTIVE and our write pointer arrived but nothing ever fetched.
+    mov esi, AMD_POLL_EN | AMD_POLL_PERIOD
+    mov edi, AMD_CP_PQ_WPTR_POLL_CNTL
+    call amd_wreg32
     mov esi, r13d
     mov edi, AMD_CP_PQ_WPTR_POLL_CNTL1
     call amd_wreg32
+    ; POLL_ACTIVE (bit 30) reads back whether the poller took: free evidence.
+    mov edi, AMD_CP_PQ_WPTR_POLL_CNTL
+    call amd_rreg32
+    mov [amd_hqd_poll_cntl], eax
 .eopfetch:
     ; "Start the EOP fetcher" - the queue does not read the ring until this is
     ; strobed. CP_HQD_EOP_RPTR.INIT_FETCHER is bit 31.
