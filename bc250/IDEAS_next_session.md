@@ -58,7 +58,10 @@ This is the idea I would spend the one remaining cycle on if forced to choose on
 
 ## B. Golden sequence test: diff our MMIO trace against the kernel's
 
-**→ do now (host only)**
+**→ DONE.** `test_load_sequence` + the `AMD_MMIO_TRACE` hook in `amd_wreg32`.
+It asserts the block/hole/DOORBELL_EN/INIT_FETCHER/ACTIVE-last contract and its
+failure output prints the whole trace. Writing it found three mistakes in the test
+itself and confirmed the driver's order is correct.
 
 Every cycle so far found a *missing or misordered write*: no EOP fetcher, no poller
 arm, `ACTIVE` before the base registers, the doorbell enable missing. All of those are
@@ -78,7 +81,8 @@ someone "simplifies" `hqd_load`.
 
 ## C. Widen the evidence each boot yields
 
-**→ do now**
+**→ DONE.** `CP_HQD_ERROR`, `CP_HQD_DEQUEUE_REQUEST`, `CP_HQD_EOP_RPTR` in the
+dump; marker `0x8FB` carries the rptr word the CP writes into our memory.
 
 A failed boot currently tells us "timeout". These four additions are nearly free and
 make one boot worth several:
@@ -149,7 +153,7 @@ the working Linux GPU — no EFI boot, no GPU cycle.
 
 ## F. `safe-default` must not point at an entry that does not exist
 
-**→ do now**
+**→ DONE.** It verifies the entry and runs `setup` to generate it if absent.
 
 If `Linux-no-amdgpu` is absent (a regenerated `limine.conf`, a fresh install), setting
 `LoaderEntryDefault` to it could fall through to the first entry — which is the image.
@@ -160,7 +164,8 @@ the entry exists, and generate it (the code is in `cmd_setup`) if it does not.
 
 ## G. A typo in a flag name fails silently
 
-**→ do now**
+**→ DONE.** `tests/flag_names.py`; it found two undocumented flags and one dead
+(`\LLMPSPFW`, removed).
 
 `\LLMDOORBELL` vs `\LLMDOORBEL` is the difference between "ran the experiment" and
 "quietly ran the baseline", and nothing would say so. A host test asserting every flag
@@ -170,7 +175,7 @@ string is distinct and matches the documented set costs ten lines.
 
 ## H. One command to resume
 
-**→ do now**
+**→ DONE.** `bc250/tools/bc250-resume.sh`.
 
 `bc250-resume.sh`: check reachability → run `bc250-capture.sh` → print the ordered
 checklist with live preflight status. The next session should start with one command,
