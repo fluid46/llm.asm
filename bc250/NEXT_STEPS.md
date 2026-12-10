@@ -3,7 +3,7 @@
 ## Where the tree stands
 
 Branch `bc250-gfx1013`. Host tests all green (`make -C 00-engine/baremetal
-amd-tests`, `00-engine/baremetal/tests/reg_offsets.py` → **141 register facts, 0
+amd-tests`, `00-engine/baremetal/tests/reg_offsets.py` → **142 register facts, 0
 mismatches**, `kernels/gfx1013 make verify`). Build the image, don't trust a hash
 from this file.
 

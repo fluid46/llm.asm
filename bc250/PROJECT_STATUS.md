@@ -18,9 +18,9 @@ stands. Update it at every meaningful milestone and commit it.
 - **Register bible (2026-12-10, offline):** `bc250/reference/linux-ground-truth/`
   documents every block the driver touches — name → BAR5 dword → live value → cold
   value → what we write → the kernel statement that programs it — with the umr
-  commands that reproduce the capture. `tests/reg_offsets.py` now checks **141**
-  register facts (70 absolute offsets, 39 local offsets, 23 bitfields, 10 IP block
-  bases) against the AMD headers and the live IP discovery table, **0 mismatches**,
+  commands that reproduce the capture.
+  `00-engine/baremetal/tests/reg_offsets.py` now checks **142** register facts
+  (70 absolute offsets, 39 local offsets, 23 bitfields, 10 IP block bases) against the AMD headers and the live IP discovery table, **0 mismatches**,
   and fails on any define it cannot explain. That found and removed a bogus
   `CP_HQD_ACTIVE` offset (`0x0e77`) and a `CP_MEC_RS64_CNTL` define for a register
   gfx10 does not have.

@@ -72,7 +72,8 @@ reads back zero — that mistake cost a hardware cycle.
 
 Sequence and value expectations: [`../bringup-sequence.md`](../bringup-sequence.md).
 The machine-checked version of the offsets: `00-engine/baremetal/tests/reg_offsets.py`
-(141 register facts, 0 mismatches).
+(142 register facts — 70 absolute offsets, 39 local offsets, 23 bitfields,
+10 IP block bases — 0 mismatches).
 
 ## Source files this bible cites
 
