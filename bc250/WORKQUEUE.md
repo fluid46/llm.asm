@@ -287,3 +287,14 @@ session starts from a known-good tree: build exit 0, image md5 `1060b4dfaf1aa319
 smoke + PSP sim PASS, 78/40/23/10 register facts with 0 mismatches, kernels PASS, recovery
 10/10. Two known non-green items documented with reasons (9 absolute-relocation warnings,
 and report.py's RLC_CGCG_CGLS_CTRL mismatch deliberately left loud).
+
+## ~13:00Z: relocation warnings explained (new reference doc)
+
+The nine `absolute section-crossing relocation` warnings are the symptom of a real
+property: the PE32+ image has **no base relocation directory** (RVA 0) and
+`ImageBase = 0x180000000`, so it is not position-independent and depends on the firmware
+loading it there. It has booted repeatedly, so that holds on this board - but it is a
+constraint on how the image may be launched, and it is why the QEMU+OVMF idea must be
+validated by a real boot rather than assumed. See `reference/efi-image-relocations.md`.
+
+Board: up 29848 s, no further resets, preflight PASS.
