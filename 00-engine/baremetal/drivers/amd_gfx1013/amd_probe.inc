@@ -990,6 +990,31 @@ api amd_early_init
     mov dword [amd_hqd_slot_packed], 0
 .slot_done:
     ; \LLMWPTRSYNC = reconcile CP_HQD_PQ_WPTR with the queue's current RPTR.
+    ; BAR2 decode test. Cycle 7 wrote the doorbell and read back 0xffffffff - the
+    ; all-ones pattern of an undecoded PCI window rather than storage - and
+    ; CP_PQ_STATUS read 0 instead of the value we wrote. Before building a PM4/KIQ
+    ; subsystem that assumes a doorbell can wake the queue, prove whether this
+    ; window answers at all: write two different patterns to a high offset (not a
+    ; live doorbell slot) and record both readbacks. Facts 0xF0006 / 0xF0007.
+    mov rax, [gpu_bar2]
+    test rax, rax
+    jz .no_bar2_test
+    push rbx
+    mov rbx, rax
+    add rbx, 0x400
+    mov eax, 0xa5a5a5a5
+    mov [rbx], eax
+    mov eax, [rbx]
+    mov [amd_dbg_words+24], eax
+    mov eax, 0x5a5a5a5a
+    mov [rbx], eax
+    mov eax, [rbx]
+    mov [amd_dbg_words+28], eax
+    pop rbx
+    cmp dword [amd_dbg_n], 8
+    jae .no_bar2_test
+    mov dword [amd_dbg_n], 8
+.no_bar2_test:
     ; \LLMDUMP = allow the per-queue HQD dump after an M2 failure. It wedges this
     ; board, so it is opt-in.
     lea rdi, [amd_dump_hqd_name]
