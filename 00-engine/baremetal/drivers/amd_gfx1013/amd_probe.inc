@@ -932,8 +932,22 @@ api amd_early_init
     test eax, eax
     jz .nodoorbell
     mov dword [amd_doorbell_on], 1
+    ; The discovery table leaves BAR2 at 0 (measured), and amd_aql_submit's null guard
+    ; then skipped the doorbell write in every cycle - so the doorbell has never
+    ; actually been invoked. Fall back to the PCI-config value. Minimal and
+    ; register-safe: rax/rdx only, no callee-saved clobbers (a previous attempt used
+    ; r15 and caused a 0xf014 regression).
     mov rax, [gpu_bar2]
+    test rax, rax
+    jnz .db_ptr_set
+    mov rdx, [gpu_ecam]
+    test rdx, rdx
+    jz .db_ptr_set
+    mov eax, [rdx+0x18]              ; BAR2 low dword from ECAM (0x0c = type bits)
+    and eax, 0xfffffff0
+.db_ptr_set:
     mov [amd_doorbell_ptr], rax
+    mov [amd_dbg_words+0], eax       ; dump the pointer we will actually use
     ; evidence for the dump: did the probe even find a doorbell BAR?
     mov dword [amd_dbg_n], 5
     mov [amd_dbg_words+0], eax
