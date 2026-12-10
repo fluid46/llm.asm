@@ -160,6 +160,7 @@ cycle possible without reflashing.
 | `\LLMDEQUEUE` | dequeue the selected queue from the MEC (`CP_HQD_DEQUEUE_REQUEST=1`, poll `CP_HQD_ACTIVE=0`) before `amd_hqd_load` | amdgpu-wddm M44/M58: MEC retains fetch state across a halt |
 | `\LLMSLOT` | which ME/pipe/queue/vmid the queue loads onto: default `1/0/0/0`, with the file `1/0/1/0` | avoid the slot Linux's KFD queues last programmed |
 | `\LLMTCO` | arm the watchdog 60 s, record its registers, disarm | verifies our own arming, zero risk |
+| `\LLMWPTRSYNC` | reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's current `CP_HQD_PQ_RPTR` before activation | `kgd_hqd_load`: "WPTR==RPTR before starting the poll" |
 | `\LLMQOS` | add the six QOS/switch bits the working queue has (incl. `PQ_SWITCH_QOS_EN`) | measured delta: our `0x00005301` vs live `0x0be05301` |
 | `\LLMDEQUEUE` | dequeue from the MEC before loading (clear stale fetch state) | amdgpu-wddm M44/M58 |
 | `\LLMSLOT` | use ME1/pipe0/**queue1** instead of queue0 (the slot Linux last programmed) | fact M40 |

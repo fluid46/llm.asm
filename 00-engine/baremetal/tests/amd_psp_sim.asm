@@ -724,6 +724,7 @@ amd_hqd_sel_queue:  resd 1
 amd_hqd_sel_vmid:   resd 1
 amd_dequeue_on:     resd 1
 amd_qos_on:         resd 1
+amd_wptrsync_on:    resd 1
 amd_tco_hold:       resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1

@@ -149,7 +149,8 @@ amd_hqd_sel_queue:  resd 1
 amd_hqd_sel_vmid:   resd 1
 amd_hqd_slot_packed:resd 1   ; packed slot for the final boot-marker payload
 amd_dequeue_on:     resd 1
-amd_qos_on:         resd 1   ; \LLMDEQUEUE -> amd_hqd_dequeue before amd_hqd_load
+amd_qos_on:         resd 1
+amd_wptrsync_on:    resd 1   ; \LLMDEQUEUE -> amd_hqd_dequeue before amd_hqd_load
 amd_dbg_words:      resd 8     ; synthetic entries appended to the register dump
 amd_dbg_n:          resd 1
 amd_tco_hold:       resd 1

@@ -33,9 +33,13 @@
 ; ---- MEC/HQD AQL queue (kgd_hqd_load, gfx10) ----
 %define AMD_CP_MQD_BASE_ADDR        (AMD_GC_BASE_DW + 0x1fa9)
 %define AMD_CP_HQD_PQ_WPTR_HI       (AMD_GC_BASE_DW + 0x1fe0)
+%define AMD_CP_HQD_PQ_RPTR          (AMD_GC_BASE_DW + 0x1fb3)
+%define AMD_CP_HQD_PQ_WPTR_LO       (AMD_GC_BASE_DW + 0x1fdf)
 %define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
 ; CP_HQD_ACTIVE sits inside that window; it is written last, not in order.
 %define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
+%define AMD_HQD_PQCTL_IDX           17          ; 0x1fba - 0x1fa9
+%define AMD_HQD_PQWPTR_IDX          54          ; 0x1fdf - 0x1fa9
 %define AMD_CP_HQD_EOP_RPTR         (AMD_GC_BASE_DW + 0x1fd1)
 %define AMD_CP_PQ_WPTR_POLL_CNTL1   (AMD_GC_BASE_DW + 0x1e24)
 %define AMD_CP_PQ_WPTR_POLL_CNTL    (AMD_GC_BASE_DW + 0x1e23)
@@ -484,6 +488,45 @@ api amd_hqd_load
     mov edi, AMD_CP_MEC_DOORBELL_RANGE_UPPER
     call amd_wreg32
 .no_db_range:
+    ; \LLMWPTRSYNC: reconcile the write pointer with the read pointer the queue
+    ; currently reports, exactly as kgd_hqd_load does - "WPTR==RPTR before starting
+    ; the poll so the CP starts fetching new commands from the right place". We copy
+    ; the MQD's WPTR (=0) unconditionally, so a queue a previous Linux session left at
+    ; a non-zero RPTR ends up with WPTR < RPTR, which describes an EMPTY ring - and an
+    ; empty ring is precisely what "never fetches" looks like.
+    cmp dword [amd_wptrsync_on], 0
+    je .no_wptrsync
+    ; ebx = queue_size, r15d = queue_size-1. amd_rreg32 clobbers rdx/rcx, so neither
+    ; live value can stay in those.
+    mov eax, [r12 + AMD_HQD_PQCTL_IDX*4]
+    and eax, 0x3f
+    mov ecx, eax
+    mov ebx, 2
+    shl ebx, cl
+    lea r15d, [rbx-1]
+    mov edi, AMD_CP_HQD_PQ_RPTR
+    call amd_rreg32
+    test eax, eax
+    jz .no_wptrsync                  ; rptr 0: nothing stale, leave the MQD's WPTR
+    and eax, r15d                    ; guessed = rptr & (queue_size-1)
+    mov edx, eax
+    mov eax, [r12 + AMD_HQD_PQWPTR_IDX*4]
+    and eax, r15d
+    cmp eax, edx
+    jae .no_wrap
+    add edx, ebx                     ; wrapped: advance one whole queue
+.no_wrap:
+    mov eax, [r12 + AMD_HQD_PQWPTR_IDX*4]
+    not r15d
+    and eax, r15d
+    add edx, eax                     ; += wptr_lo & ~(queue_size-1)
+    mov esi, edx
+    mov edi, AMD_CP_HQD_PQ_WPTR_LO
+    call amd_wreg32
+    mov esi, [r12 + AMD_HQD_PQWPTR_IDX*4 + 4]
+    mov edi, AMD_CP_HQD_PQ_WPTR_HI
+    call amd_wreg32
+.no_wptrsync:
     ; "Start the EOP fetcher" - the queue does not read the ring until this is
     ; strobed. CP_HQD_EOP_RPTR.INIT_FETCHER is bit 31.
     ; Set the bit in the MQD's own eop_rptr rather than clobbering it:

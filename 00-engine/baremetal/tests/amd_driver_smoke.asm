@@ -2481,6 +2481,7 @@ amd_hqd_sel_vmid:   resd 1
 amd_hqd_slot_packed:resd 1
 amd_dequeue_on:     resd 1
 amd_qos_on:         resd 1
+amd_wptrsync_on:    resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1

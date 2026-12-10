@@ -989,6 +989,13 @@ api amd_early_init
     mov dword [amd_hqd_sel_vmid], AMD_HQD_SLOT_DEFAULT_VMID
     mov dword [amd_hqd_slot_packed], 0
 .slot_done:
+    ; \LLMWPTRSYNC = reconcile CP_HQD_PQ_WPTR with the queue's current RPTR.
+    lea rdi, [amd_wptrsync_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nowptrsync
+    mov dword [amd_wptrsync_on], 1
+.nowptrsync:
     ; \LLMQOS = add the six QOS/switch bits the working queue has and we lacked.
     lea rdi, [amd_qos_name]
     call amd_file_exists

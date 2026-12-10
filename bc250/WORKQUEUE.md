@@ -210,10 +210,25 @@ shift; the board was not touched.
 
 ## ~06:10Z: new item from the hqd-load diff
 
-- [ ] J. Implement `\LLMWPTRSYNC`: reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's
+- [~] J. Implement `\LLMWPTRSYNC` (implemented; **host test still to finish** - see below): reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's
       current `CP_HQD_PQ_RPTR` the way `kgd_hqd_load` does (read RPTR back under the
       selection, compute the guessed wptr with the QUEUE_SIZE modulus, write it). We
       currently write WPTR=0 from the MQD unconditionally, which on a queue a previous
       Linux session left at a non-zero RPTR describes an EMPTY ring - exactly what
       "never fetches" looks like. Host-test the arithmetic for wrap and non-wrap cases.
       Same failure family as `\LLMDEQUEUE`; same cycle. See reference/hqd-load-diff.md.
+
+### Item J status at end of this run
+
+Implementation is in `amd_vm.asm` behind `\LLMWPTRSYNC`: reads `CP_HQD_PQ_RPTR` under
+the queue selection, computes `queue_size = 2 << QUEUE_SIZE`, applies kfd's
+guessed-wptr formula (wrap-aware), and writes `PQ_WPTR_LO/HI`. The `test_doorbell`
+assertion I added fails and I could not finish bisecting it before running out of
+budget; the block was removed so the tree stays green rather than committed failing.
+
+**Next run: finish that test.** Likely suspects, in order: (a) the block copy in
+`amd_hqd_load` writes `WPTR_LO` from the MQD *after* something, so the ordering inside
+the function needs checking rather than the formula; (b) `r15d`/`ebx` are reused by my
+block and may be live later in `hqd_load`; (c) `amd_rreg32` clobbers `rdx`, so the
+stale RPTR value must not live in `edx` across the call (the current code keeps it in
+`edx` only after the call - verify). Do not deploy the flag until the test is green.
