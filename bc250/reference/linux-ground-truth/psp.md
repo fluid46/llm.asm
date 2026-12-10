@@ -80,8 +80,8 @@ system_phy_addr_lo/hi                         # TMR location
 size
 ```
 
-`AMDGPU_TMR_ALIGNMENT` is 1 MiB (`PSP_TMR_ALIGNMENT`) — page-aligned is not
-enough. Live TMR on this board: `0xf41f800000`, 4 MiB (`reference/pspc-live-state-2026-12-08.txt`).
+`PSP_TMR_ALIGNMENT` is `0x100000` (1 MiB) and `PSP_TMR_SIZE()` is 4 MiB for
+everything except Aldebaran — page-aligned is not enough. Live TMR on this board: `0xf41f800000`, 4 MiB (`reference/pspc-live-state-2026-12-08.txt`).
 
 ## `LOAD_IP_FW` order (V, from the kernel's own command stream)
 
