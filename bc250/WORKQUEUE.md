@@ -260,3 +260,12 @@ MQD's zero - i.e. it proves the read happens pre-copy.
 
 Consequence for the next cycle: `\LLMR0.DAT` `0xF0005` will finally show the CP's own
 verdict on why a queue failed, which no previous cycle has actually measured.
+
+## ~07:20Z: incident during this shift
+
+The board rebooted at 05:13Z unattended (see `incidents/2026-12-10-unexplained-reboot.md`).
+No damage; it came back on the safe default entry without amdgpu. Two corrections to
+earlier claims in this file: the Linux-side watchdog did **not** survive the 04:31
+reboot, and my `RuntimeWatchdogUSec=60s` systemd change - the most plausible
+self-inflicted cause - has been removed. Do not arm a keepalive for unattended work; arm
+it at the start of a supervised cycle and verify `state=active` then.
