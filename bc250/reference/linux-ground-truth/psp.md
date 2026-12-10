@@ -170,3 +170,36 @@ actual gfx10 PSP load path rather than assumed; the enum gives no support for ad
 frames. Leave the stage alone until that is settled - two extra frames is cheap, but
 sending a Vega-only type to a Navi part is exactly the kind of invented write that has
 cost cycles.
+
+## The real type mapping, and the "10 vs 8 frames" (workqueue item H, 2026-12-10)
+
+From `amdgpu_psp.c` (`amdgpu_ucode_get_fw_type`), which is the authority item G was
+looking for:
+
+```c
+case AMDGPU_UCODE_ID_CP_MEC1:     *type = GFX_FW_TYPE_CP_MEC;      /* 4 */
+case AMDGPU_UCODE_ID_CP_MEC1_JT:  *type = GFX_FW_TYPE_CP_MEC_ME1;  /* 5 */
+case AMDGPU_UCODE_ID_CP_MEC2:     *type = GFX_FW_TYPE_CP_MEC;      /* 4  <-- same type */
+case AMDGPU_UCODE_ID_CP_MEC2_JT:  *type = GFX_FW_TYPE_CP_MEC_ME2;  /* 6 */
+```
+
+So the two frames we are missing are:
+
+| frame | type | image |
+|---|---|---|
+| CP_MEC2 | **4** (`GFX_FW_TYPE_CP_MEC`, the *same* type MEC1 uses) | `cyan_skillfish2_mec2.bin`, which is byte-identical to `mec.bin` |
+| CP_MEC2_JT | **6** (`GFX_FW_TYPE_CP_MEC_ME2`) | the MEC2 jump table |
+
+This corrects two earlier readings:
+
+- Item G concluded "there is no CP_MEC2 firmware type, and CP_MEC_ME2 is annotated VG
+  only, so do not send it". The first half is right but misleading: the *type* is
+  absent because MEC2's microcode reuses `CP_MEC`. The second half was wrong as an
+  argument - this mapping is unconditional in `amdgpu_psp.c`, not family-gated. Family
+  gating lives in whether the MEC2 ucode blobs are loaded at all, not in the type map.
+- The research note's phrase "CP_MEC2 + MEC2_JT" was right about the *frames* and wrong
+  about the types.
+
+**Still unproven:** whether sending them changes anything for a MEC1 compute queue. Two
+frames is cheap, and the mapping is now cited rather than inferred, so this is safe to
+add - but it stays a candidate, not a fix.
