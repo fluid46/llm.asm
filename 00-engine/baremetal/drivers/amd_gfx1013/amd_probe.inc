@@ -964,6 +964,26 @@ api amd_early_init
     ; 0x48/0x4C plus the WDT_CONTROL/COUNT writes - is the one that arms it.
     ; This does, at zero risk, which is the only kind of evidence worth having on
     ; a board with no power cycles left.
+    ; \LLMPROBE = diagnostic-only cycle: snapshot the GPU as the firmware left it
+    ; and exit. No bring-up, no CP/MEC writes, no queue load - nothing here can
+    ; wedge, which matters because the TCO cannot protect a boot (measured).
+    ; Writes LLMR8.DAT in the usual record format so report.py decodes it and two
+    ; runs can be diffed mechanically.
+    ; NOTE this deliberately reads only GLOBAL registers. Per-queue CP_HQD_* reads
+    ; with ME1 selected hung the bus once, so they are not part of the probe.
+    lea rdi, [amd_probe_flag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .noprobe
+    mov edi, 8
+    call amd_reg_dump
+    mov edi, 0xE0E                    ; marker: probe snapshot written
+    call amd_boot_marker
+    mov dword [amd_early_done], 1
+    mov eax, 1
+    jmp .out
+.noprobe:
+
     ; \LLMTCOHOLD = arm the FCH TCO and DO NOT disarm, then hand back to Limine.
     ; Nothing GPU-side runs, so the cycle cannot be what wedges. The point is the
     ; *next* boot: a Linux boot whose amdgpu probe hangs on a half-initialised GPU

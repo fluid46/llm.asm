@@ -158,7 +158,8 @@ cycle possible without reflashing.
 | `\LLMPOLLER` | set `CP_PQ_WPTR_POLL_CNTL.EN` | amdgpu never sets this bit — an experiment |
 | `\LLMDOORBELL` | submit through BAR2 (the supported path) | `set_wptr_compute` requires it |
 | `\LLMTCO` | arm the watchdog 60 s, record its registers, disarm | verifies our own arming, zero risk |
-| `\LLMTCOHOLD` | arm the TCO 180 s, record it, and **leave it armed** through the chainload | so a Linux boot whose amdgpu probe hangs resets itself instead of needing a power cycle |
+| `\LLMPROBE` | diagnostic-only: snapshot the firmware's GPU state to `LLMR8.DAT` and exit, no bring-up | a cycle that provably cannot wedge (global reads only) |
+| `\LLMTCOHOLD` | arm the TCO 180 s and leave it armed through the chainload | **measured: does not survive POST, so it cannot protect a boot.** Kept for the record |
 | `\LLMDIAG` | diagnostic-only cycle: stop after the register dumps | bisect, no ucode load |
 | `\LLMSTOP10` | stop after CP enable | bisect, one stage per cycle |
 | `\LLMSTOP11` | stop after the GPUVM attach | as above |

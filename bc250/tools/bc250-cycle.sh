@@ -224,6 +224,7 @@ marker_name() {
     3595) echo "e0b tco: WDT_CONTROL read back after our arming (payload)";;
     3596) echo "e0c tco: WDT_COUNT read back after our arming (payload)";;
     3597) echo "e0d tco: armed and HELD across the chainload (\\LLMTCOHOLD)";;
+    3598) echo "e0e probe: LLMR8.DAT pre-init snapshot written";;
     3591) echo "e07 hqd_load: about to enable doorbell logic";;
     3592) echo "e08 hqd_load: about to arm the wptr poller mask";;
     3593) echo "e09 hqd_load: about to start the EOP fetcher";;

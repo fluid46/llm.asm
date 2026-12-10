@@ -72,6 +72,7 @@ amd_m2_flag_name:   dw __utf16__(`LLMM2`),0
 amd_cpucode_name:   dw __utf16__(`LLMCPUCODE`),0
 amd_tco_flag_name:  dw __utf16__(`LLMTCO`),0
 amd_tcohold_name:   dw __utf16__(`LLMTCOHOLD`),0
+amd_probe_flag_name: dw __utf16__(`LLMPROBE`),0
 amd_poller_name:    dw __utf16__(`LLMPOLLER`),0
 amd_doorbell_name:  dw __utf16__(`LLMDOORBELL`),0
 amd_stop10_name:    dw __utf16__(`LLMSTOP10`),0
@@ -104,6 +105,8 @@ amd_regdump_tab:
     dd 0x0c200                                                    ; GRBM_GFX_INDEX
     dd 0x0ec00, 0x0ec43, 0x0ec49, 0x0ec53, 0x0ec71               ; RLC_CNTL, RLC_PG_CNTL, CGCG_CGLS, PG_ALWAYS_ON_WGP, SPM_MC_CNTL
     dd 0x0ee6e, 0x0ee8d                                          ; RLC_GPM_STAT, RLCS_BOOTLOAD_STATUS
+    dd 0x0ecaa                                                    ; RLC_CP_SCHEDULERS: the ME/pipe/queue
+                                                                  ; routing kiq_setting writes (never dumped)
     dd 0x0eca2, 0x0eca3, 0x0eca4                                 ; RLC_CSIB_ADDR_LO/HI, LENGTH
     dd 0x0fb61, 0x0fb62                                          ; RLC_GPM_UCODE_ADDR/DATA
     dd 0x16600                                                    ; THM_TCON_CUR_TMP
