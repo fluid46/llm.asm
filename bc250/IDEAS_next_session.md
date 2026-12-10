@@ -126,7 +126,10 @@ informative even if it wedges — but it costs the boot, so run it in its own cy
 
 ## E. Get a real AQL queue out of Linux (no Vulkan needed)
 
-**→ next boot (pre-write the program now)**
+**→ program WRITTEN and compile-clean** (`bc250/tools/kfd_aql_probe.c`); it just
+needs to run on the board. It creates a real AQL queue via `AMDKFD_IOC_CREATE_QUEUE`
+and prints the exact `umr --sbank` commands to read the live HQD for that queue,
+holding it open for 60 s while you do.
 
 The research pass concluded an AQL reference queue needs a Vulkan compute dispatch, and
 that there are no Vulkan headers. That conclusion skipped a simpler route: **`/dev/kfd`
