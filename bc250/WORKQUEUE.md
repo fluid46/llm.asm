@@ -269,3 +269,13 @@ earlier claims in this file: the Linux-side watchdog did **not** survive the 04:
 reboot, and my `RuntimeWatchdogUSec=60s` systemd change - the most plausible
 self-inflicted cause - has been removed. Do not arm a keepalive for unattended work; arm
 it at the start of a supervised cycle and verify `state=active` then.
+
+## ~12:40Z: handover written, shift winding down
+
+Board stable 7.5 h since the incident, no further resets (consistent with the systemd
+watchdog having been the cause). `NEXT_CYCLE.md` is now the single page to follow for the
+supervised session: watchdog procedure first, deploy, two flags, which registers to read,
+the decision matrix, and an explicit statement of what would falsify the current theory.
+
+Health check for future runs (read-only, cheap):
+`ssh bc250@192.168.50.222 "sudo -S -p '' sh -c 'uptime -s; ls /dev/watchdog; lsmod | grep -c ^amdgpu; /root/bc250-tools/bc250-preflight.sh | tail -1'" < secret`
