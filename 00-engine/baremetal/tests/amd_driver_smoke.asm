@@ -2063,8 +2063,12 @@ test_load_sequence:
     ; before ACTIVE: doorbell enable, then the EOP fetcher
     test r8d, 4
     jz .pre_active
-    ; after ACTIVE only the queue deselect may appear (GRBM_GFX_CNTL, which is
-    ; what amd_hqd_select/deselect actually write - not GRBM_GFX_INDEX)
+    ; After ACTIVE only two things may appear: CP_PQ_STATUS.DOORBELL_ENABLE,
+    ; which gfx_v10_0.c sets after activation for a doorbell ring, and the queue
+    ; deselect (GRBM_GFX_CNTL - what amd_hqd_select/deselect write, not
+    ; GRBM_GFX_INDEX).
+    cmp eax, AMD_CP_PQ_STATUS
+    je .order_next
     cmp eax, AMD_MM_GRBM_GFX_CNTL
     jne .fail
     jmp .order_next
@@ -2148,6 +2152,22 @@ test_doorbell:
     mov ecx, [rbx+rax*4]
     cmp ecx, 16
     jne .fail
+
+    ; --- DOORBELL_ENABLE must be set for a doorbell ring (the live GPU has it) ---
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_PQ_STATUS
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]
+    xor esi, esi
+    mov edx, 1
+    call amd_hqd_load
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_PQ_STATUS
+    mov ecx, [rbx+rax*4]
+    test ecx, AMD_DBE_ENABLE
+    jz .fail
 
     ; --- submit rings the doorbell at BAR2 + 8 with the packet count ---
     lea rax, [fake_bar2]

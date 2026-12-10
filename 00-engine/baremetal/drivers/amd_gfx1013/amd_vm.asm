@@ -51,6 +51,8 @@
 %define AMD_POLL_EN                 (1 << 31)
 %define AMD_POLL_ACTIVE             (1 << 30)
 %define AMD_POLL_PERIOD             0x10     ; PERIOD[7:0], poll interval
+%define AMD_DBE_ENABLE              0x2      ; CP_PQ_STATUS.DOORBELL_ENABLE (live = 1)
+%define AMD_MEC_DOORBELL_RANGE_UPPER_LIVE 0x450 ; measured on the working GPU
 %define AMD_FLAG_POLLER             (1 << 4) ; BC_FLAGS: \LLMPOLLER present
 %define AMD_HQD_EOP_RPTR_IDX        40          ; 0x1fd1 - 0x1fa9
 %define AMD_HQD_EOP_INIT_FETCHER    (1 << 31)  ; CP_HQD_EOP_RPTR.INIT_FETCHER
@@ -425,6 +427,15 @@ api amd_hqd_load
     mov esi, [r12 + AMD_HQD_ACTIVE_IDX*4]
     mov edi, AMD_CP_HQD_ACTIVE
     call amd_wreg32
+    ; The working GPU has CP_PQ_STATUS.DOORBELL_ENABLE = 1, and we are about to
+    ; submit through a doorbell for the first time, so enable it. gfx_v10_0.c does
+    ; the same, after activation, for any ring that uses a doorbell.
+    cmp dword [amd_doorbell_on], 0
+    je .no_db_enable
+    mov esi, AMD_DBE_ENABLE
+    mov edi, AMD_CP_PQ_STATUS
+    call amd_wreg32
+.no_db_enable:
 .ok:
     call amd_hqd_deselect
     mov eax, 1
