@@ -144,6 +144,22 @@ the thing it would otherwise silently corrupt.
 `GRBM_GFX_CNTL` write the driver's `amd_hqd_select` does. Skip it and the reference
 reads empty — that mistake cost a full debug cycle.
 
+## Feature flags on the ESP (no rebuild needed to try any of these)
+
+Created as files in the ESP root, read at boot. All default **off**, so the image
+is conservative unless a cycle asks for more. This is what makes one-variable-per-
+cycle possible without reflashing.
+
+| file | what it adds | evidence behind it |
+|---|---|---|
+| `\LLMM2` | run the M2 gate (one AQL kernel + readback) | opt-in since the start |
+| `\LLMPSP` | load the RLC through the PSP | verified: bring-up reaches `0xf000` |
+| `\LLMCPUCODE` | stream CP/MEC microcode (stages 6-8) | **not** the kernel's PSP-mode behaviour; exists to settle the question |
+| `\LLMPOLLER` | set `CP_PQ_WPTR_POLL_CNTL.EN` | amdgpu never sets this bit — an experiment |
+| `\LLMDOORBELL` | submit through BAR2 (the supported path) | `set_wptr_compute` requires it |
+| `\LLMTCO` | arm the watchdog 60 s, record its registers, disarm | verifies our own arming, zero risk |
+| `\LLMSTOP10/11/12` | stop after CP enable / GPUVM attach / AQL load | bisect, one stage per cycle |
+
 ## Open hardware questions
 
 - **24 vs 40 CU.** Mechanism known: the board is fused to 24 (`CC=0xfff80000`

@@ -57,7 +57,7 @@ All of it is now precedent-backed:
 | step | value | source |
 |---|---|---|
 | map BAR2 | PCI BAR index 2 | every queue that submits via doorbell |
-| `DOORBELL_OFFSET` in the MQD | `doorbell_index * 8` (bytes) | `CP_HQD_PQ_DOORBELL_CONTROL__DOORBELL_OFFSET_MASK = 0x0ffffffc`; the MEC range below is byte-based, and the live queue reads `0xe0000018` = offset `0x18` = index 3 |
+| `DOORBELL_OFFSET` in the MQD | field value `index*2`, shift 2, so the bits are `index*8` | `__DOORBELL_OFFSET__SHIFT = 2`, mask `0x0ffffffc`. Live KIQ reads `0xe0000018`: field 6, `6<<2 = 24 B` = index 3. Note the two unit conventions cancel — `index*2` dwords shifted by 2 is the same number as `index*8` bytes — which is why the raw constant is unambiguous |
 | `DOORBELL_EN` | 1 | `kgd_hqd_load` forces it before arming the poller |
 | `DOORBELL_BIF_DROP` | 1 for AQL | kfd_mqd_v10.c:210 — set only in the AQL branch |
 | `CP_MEC_DOORBELL_RANGE_LOWER` | `(kiq * 2) << 2` | gfx_v10_0.c:7125 — **bytes** |
@@ -71,6 +71,12 @@ for a user queue — do not set it without reason.
 
 `WDOORBELL64` writes 8 bytes at `BAR2 + index*8`, and the value written must equal
 the wptr word in memory (the `atomic64_set` immediately above it).
+
+Status in the tree (2026-12-10): implemented behind `\LLMDOORBELL`, default off.
+`tests/amd_driver_smoke.asm:test_doorbell` asserts the MQD field (`0x0a` for index
+1: offset 8 | BIF_DROP), the MEC range (8 and 16 bytes), the 8-byte doorbell write
+carrying the packet count with a zero upper half, and that nothing is written when
+the doorbell is off.
 
 ## Consequences for our driver
 
