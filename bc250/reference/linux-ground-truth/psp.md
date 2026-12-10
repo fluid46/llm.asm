@@ -88,9 +88,13 @@ everything except Aldebaran — page-aligned is not enough. Live TMR on this boa
 `SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME, CP_MEC1, CP_MEC1_JT, CP_MEC2, CP_MEC2_JT, RLC_G`
 
 with the GART addresses the PSP assigns (`reference/pspc-live-state-2026-12-08.txt`).
-Our image sends the same ten frames in the same order and the RLC then runs
-loaded microcode (see `rlc.md`), which is the end-to-end proof that this half of
-the bring-up is right.
+Our image sends **eight** of those ten — `SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME,
+CP_MEC1, CP_MEC1_JT, RLC_G` — and then the RLC runs loaded microcode (see
+`rlc.md`), which is the end-to-end proof that this half of the bring-up is right.
+The two it omits are `CP_MEC2` and `CP_MEC2_JT`: the board's container has no
+`mec2` image (the kernel's does, via the `mec2 -> mec` alias), and the MEC1 pipes
+cover compute. That is a known, harmless difference; MEC2 would only matter if we
+wanted its own pipe set.
 
 ## Why PSP mode does not need our own CP/RLC ucode loads
 

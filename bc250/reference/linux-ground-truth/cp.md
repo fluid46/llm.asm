@@ -13,7 +13,7 @@ use, `hqd-aql.md`). Everything below is GC segment 0 unless marked otherwise.
 | `CP_DEVICE_ID` | `0x1deb` | `0x0304b` | `0x0` | `0x1` | `0x1` | set by `gfx_v10_0_cp_set_max_context`-time init |
 | `CP_PFP_UCODE_ADDR` / `_DATA` | `0x5814`/`0x5815` | seg1 `0x0f814`/`0x0f815` | `0xffffffff` | `0xffffffff` | JT only | write-only ucode port |
 | `CP_CE_UCODE_ADDR` / `_DATA` | `0x5818`/`0x5819` | seg1 `0x0f818`/`0x0f819` | – | – | JT only | " |
-| `CP_ME_UCODE_ADDR` / `_DATA` | `0x5816`/`0x5817` | seg1 `0x0f816`/`0x0f817` | – | – | JT only | " |
+| `CP_HYP_ME_UCODE_ADDR` / `_DATA` | `0x5816`/`0x5817` | seg1 `0x0f816`/`0x0f817` | – | – | not loaded | **no `mmCP_ME_UCODE_ADDR` exists in `gc_10_1_0_offset.h`** — the kernel defines the HYP alias locally (`gfx_v10_0.c:148`), and the bare-metal driver deliberately does not load ME |
 | `CP_MEC_ME1_UCODE_ADDR`/`_DATA` | `0x581a`/`0x581b` | seg1 `0x0f81a`/`0x0f81b` | – | – | JT only | " |
 | `CP_MEC_ME2_UCODE_ADDR`/`_DATA` | `0x581c`/`0x581d` | seg1 `0x0f81c`/`0x0f81d` | – | – | not loaded | MEC2 only differs from MEC1 if you give it different ucode |
 | `CP_CPC_IC_OP_CNTL` | `0x584f` | seg1 `0x0f84f` | – | – | invalidate | MEC instruction-cache invalidate (+ `_COMPLETE` bit) |
@@ -78,7 +78,11 @@ the images, so the kernel never runs it — see the open question in
 `../bringup-sequence.md` §"stages 6-8".
 
 `mmCP_HYP_PFP_UCODE_ADDR` (`gfx_v10_0.c:140`) is a local alias for the *same
-offset* `0x5814` as `CP_PFP_UCODE_ADDR`; either name is correct.
+offset* `0x5814` as `CP_PFP_UCODE_ADDR`, so either name is correct. For ME the
+alias is the *only* name: `gc_10_1_0_offset.h` has no `mmCP_ME_UCODE_ADDR`, and
+`gfx_v10_0.c:148` defines `mmCP_HYP_ME_UCODE_ADDR = 0x5816` itself. That is why
+`amd_bringup.asm` loads PFP/CE/MEC but not ME — the ME ring is the graphics ring,
+which this port does not use.
 
 ## What a healthy CP looks like after enable (V)
 

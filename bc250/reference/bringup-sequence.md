@@ -66,7 +66,9 @@ base, which presents as a `LOAD_IP_FW` bus wedge.
 `SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME, CP_MEC1, CP_MEC1_JT, CP_MEC2, CP_MEC2_JT, RLC_G`
 
 The whole list is in `reference/psp-kernel-trace-2026-12-09.txt` with the GART
-addresses the PSP assigns. Our image sends the same ten frames.
+addresses the PSP assigns. Our image sends eight of the ten: no `CP_MEC2` /
+`CP_MEC2_JT`, because the container has no `mec2` blob (the kernel gets one
+through the `mec2 -> mec` symlink) and the MEC1 pipes cover compute.
 
 **What is *not* sent: `LOAD_TOC (0x20)` and `AUTOLOAD_RLC (0x21)`.** `psp_v11_0_8`
 sets `autoload_supported = false` and its funcs table has no `init_microcode`, so

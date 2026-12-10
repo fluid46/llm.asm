@@ -15,7 +15,7 @@ kernel/amdgpu source. **[H]** is host-verified only. **[?]** is unverified.
 | 0 | PSP mailbox probe | **[V]** sOS answers (`C2PMSG_64 = 0x80000000`) |
 | 1 | 40 CU unlock | **[V]** `CC 0xfff80000 -> 0xffe00000`, `SPI 0x1f` |
 | 3 | PSP `SETUP_TMR` | **[V]** accepted; TMR `0xf41f800000`, 4 MiB, `virt_phy_addr=1` |
-| 3 | PSP `LOAD_IP_FW` ×7 | **[V]** SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME, CP_MEC1, MEC1_JT, RLC_G |
+| 3 | PSP `LOAD_IP_FW` ×8 | **[V]** SDMA0, SDMA1, CP_CE, CP_PFP, CP_ME, CP_MEC1, MEC1_JT, RLC_G (the kernel sends ten; it also has MEC2/MEC2_JT, which this container lacks — see `reference/linux-ground-truth/psp.md`) |
 | 3 | RLC start | **[V]** `RLC_CNTL[0]=1`, `RLC_GPM_STAT=0x00b40016` (`[22]=0`) |
 | 6–8 | CP PFP/CE/MEC ucode | **[V]** stages passed (no failure reported) |
 | 10 | CP enable | **[V]** `CP_STAT=0`, `CP_MEC_CNTL` unhalted, `GRBM_STATUS` has no CP_BUSY |
