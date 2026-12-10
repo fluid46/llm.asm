@@ -87,6 +87,12 @@ committed live captures. It re-ranks the suspects and corrects two beliefs:
    the ESP root, which matches the kernel (it skips them in PSP mode). No rebuild
    is needed either way — just create or delete the file.
 
+   **Trap:** turning the flag on does *not* fix the ordering. Stages 6-8 still run
+   before stage 11, so they still point `CP_*_IC_BASE_LO/HI` at a VA that GPUVM
+   context 0 cannot translate yet. If the flag turns out to be necessary, the
+   stages have to be *moved* after the GPUVM attach, not merely enabled — the
+   kernel's IP order is gmc→gfx for this reason.
+
 5. **Get an AQL reference queue** to settle the AQL-only `CP_HQD_PQ_CONTROL` fields
    (SLOT_BASED_WPTR, NO_UPDATE_RPTR, QUEUE_FULL_EN) and the doorbell offset
    encoding. KFD user queues are always AQL, and nothing creates one here by
