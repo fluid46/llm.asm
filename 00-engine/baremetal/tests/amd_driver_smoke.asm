@@ -641,10 +641,27 @@ test_aql:
     ; pq base = ring va >> 8 = 0x0000000003000020 -> lo 0x03000020
     cmp dword [rbx+MQD_PQ_BASE_LO], 0x03000020
     jne .fail
-    ; QUEUE_SIZE = 9 in low bits
+    ; cp_hqd_pq_control must equal what KFD's AQL user-queue builder produces,
+    ; field for field (kfd_mqd_v10.c update_mqd):
+    ;   RPTR_BLOCK_SIZE = 5            (not 9 - that is the kernel-PM4 formula
+    ;                                   in gfx_v10_0.c, order_base_2(page/4)-1)
+    ;   QUEUE_SIZE      = ffs(ring/4)-2 = 9 for a 4 KiB ring
+    ;   AQL only        = NO_UPDATE_RPTR | 2<<SLOT_BASED_WPTR | QUEUE_FULL_EN
+    ; 0x08084509 is also what live silicon reported for our queue in cycle 4.
     mov eax, [rbx+MQD_PQ_CONTROL]
+    cmp eax, 0x08084509
+    jne .fail
+    ; cp_hqd_ib_control = 3 << MIN_IB_AVAIL_SIZE(20), as KFD sets it
+    cmp dword [rbx+MQD_IB_CONTROL], 0x00300000
+    jne .fail
+    ; cp_hqd_eop_control = min(0xA, ffs(2048/4)-2) = 8 for a 2 KiB EOP ring
+    mov eax, [rbx+MQD_EOP_CONTROL]
     and eax, 0xff
-    cmp eax, 9
+    cmp eax, 8
+    jne .fail
+    ; no doorbell offset, and BIF_DROP is only ever set for AQL with a doorbell
+    mov eax, [rbx+MQD_PQ_DOORBELL_CONTROL]
+    and eax, 0x0ffffffc
     jne .fail
 
     ; --- setup loads the HQD window + invalidates ---
@@ -2025,6 +2042,7 @@ amd_aql_doorbell:   resq 1
 amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
+amd_hqd_poll_enable: resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1

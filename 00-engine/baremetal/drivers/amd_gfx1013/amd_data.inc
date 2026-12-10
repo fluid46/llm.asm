@@ -72,6 +72,7 @@ amd_psp_fw_flag_name: dw __utf16__(`LLMPSPFW`),0
 amd_m2_flag_name:   dw __utf16__(`LLMM2`),0
 amd_cpucode_name:   dw __utf16__(`LLMCPUCODE`),0
 amd_tco_flag_name:  dw __utf16__(`LLMTCO`),0
+amd_poller_name:    dw __utf16__(`LLMPOLLER`),0
 amd_stop10_name:    dw __utf16__(`LLMSTOP10`),0
 amd_stop11_name:    dw __utf16__(`LLMSTOP11`),0
 amd_stop12_name:    dw __utf16__(`LLMSTOP12`),0

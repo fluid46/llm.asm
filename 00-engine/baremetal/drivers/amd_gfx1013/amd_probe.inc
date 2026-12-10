@@ -865,6 +865,15 @@ api amd_early_init
     jz .nopsp
     or dword [amd_bringup_ctx+BC_FLAGS], 4
 .nopsp:
+    ; \LLMPOLLER = additionally set CP_PQ_WPTR_POLL_CNTL.EN when loading a queue.
+    ; Off by default: amdgpu never sets that bit, so it is our invention. Keep it
+    ; separable so one cycle can tell the poller from everything else.
+    lea rdi, [amd_poller_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nopoller
+    mov dword [amd_hqd_poll_enable], 1
+.nopoller:
     ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
     ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately
     ; does not do this, because LOAD_IP_FW already placed the images. Turn it on

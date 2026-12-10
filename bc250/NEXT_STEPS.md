@@ -66,11 +66,28 @@ committed live captures. It re-ranks the suspects and corrects two beliefs:
    dump, so the cycle reports whether the poller took instead of leaving it to
    inference.
 
-2. **If RPTR still never moves: `RPTR_BLOCK_SIZE = 9`.** KFD's AQL builder uses 5,
-   the live working queue holds 9 (`CP_HQD_PQ_CONTROL = 0xf030890a`). One constant,
-   one boot. (`report.py --fields CP_HQD_PQ_CONTROL` prints the reference decode.)
+2. ~~**If RPTR still never moves: `RPTR_BLOCK_SIZE = 9`.**~~ **Withdrawn — that
+   would have been a regression.** The 5-vs-9 difference is two different queue
+   types, not a stale constant:
+   - `kfd_mqd_v10.c:166` (user AQL queue): `5 << RPTR_BLOCK_SIZE_SHIFT`
+   - `gfx_v10_0.c:6991` (kernel PM4 ring): `order_base_2(page/4)-1 = 9`
+   We build a user AQL queue, so **5 is correct**; `CP_HQD_PQ_CONTROL = 0x08084509`
+   is what both KFD's formula and live silicon produce. `tests/amd_driver_smoke.asm`
+   now asserts that exact value plus `IB_CONTROL` and `EOP_CONTROL`, so it cannot
+   drift. Nothing to change here — this check removed a suspect instead of
+   spending a cycle on it.
 
-3. **Only then: a real doorbell.** Map BAR2 (2 MiB at `0xd0000000`), set
+3. **A real doorbell — now the primary route, not the fallback.** Evidence from
+   `kfd_gfx_v10.c` and `gfx_v10_0.c`: every KFD user queue is created with a
+   doorbell (`init_mqd` always writes `DOORBELL_OFFSET`), and
+   `gfx_v10_0_ring_set_wptr_compute` writes a doorbell or writes *nothing*.
+   Decisive detail: **nothing in the whole GFX driver ever sets
+   `CP_PQ_WPTR_POLL_CNTL.EN = 1`** — the only access is `hqd_destroy` clearing it
+   (gfx_v10_0.c:7053) — yet KFD arms `CNTL1`/`POLL_ADDR` and expects the poller to
+   be running. So either that bit resets enabled on this part or the CP firmware
+   sets it; the driver never says. Setting it ourselves is an invention, so it is
+   now opt-in (`\LLMPOLLER`) and the doorbell path is primary.
+   Map BAR2 (2 MiB at `0xd0000000`), set
    `DOORBELL_OFFSET` in the MQD, `CP_MEC_DOORBELL_RANGE_LOWER/UPPER`
    (`0x0305c`/`0x0305d`, in **bytes**: `index*2 << 2`), `CP_PQ_STATUS.DOORBELL_ENABLE=1`,
    then write the wptr to the doorbell page. `kgd_hqd_load` also forces

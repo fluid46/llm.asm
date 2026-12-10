@@ -141,6 +141,7 @@ amd_aql_doorbell:   resq 1
 amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
+amd_hqd_poll_enable: resd 1
 %endif
 resd 1
 gpu_name_ptr: resq 1

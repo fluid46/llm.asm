@@ -715,6 +715,7 @@ amd_aql_doorbell: resq 1
 amd_aql_wptr:     resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
+amd_hqd_poll_enable: resd 1
 gpu_bar0:         resq 1
 amd_fb_bar:       resq 1
 m1_usable_fb:     resq 1
