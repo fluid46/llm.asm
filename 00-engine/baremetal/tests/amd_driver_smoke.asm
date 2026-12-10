@@ -2250,6 +2250,35 @@ test_doorbell:
     cmp ecx, 16
     jne .fail
 
+    ; --- \LLMQOS: PERSISTENT_STATE must equal the live working value ---
+    mov dword [amd_qos_on], 1
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000
+    mov rdx, 0x0000000300002000
+    mov ecx, 4096
+    xor r8d, r8d
+    mov r9, 0x0000000400003000
+    lea r10, [rptr_report_buf]
+    call amd_mqd_init
+    lea rbx, [mqd_buf]
+    mov eax, [rbx+MQD_PERSISTENT_STATE]
+    cmp eax, 0x0be05301            ; the value measured on the working queue
+    jne .fail
+    ; and off by default, so a cycle can compare the two
+    mov dword [amd_qos_on], 0
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000
+    mov rdx, 0x0000000300002000
+    mov ecx, 4096
+    xor r8d, r8d
+    mov r9, 0x0000000400003000
+    lea r10, [rptr_report_buf]
+    call amd_mqd_init
+    lea rbx, [mqd_buf]
+    mov eax, [rbx+MQD_PERSISTENT_STATE]
+    cmp eax, 0x00005301
+    jne .fail
+
     ; --- DOORBELL_ENABLE must be set for a doorbell ring (the live GPU has it) ---
     lea rbx, [fake_bar0]
     mov eax, AMD_CP_PQ_STATUS
@@ -2415,6 +2444,7 @@ amd_hqd_sel_queue:  resd 1
 amd_hqd_sel_vmid:   resd 1
 amd_hqd_slot_packed:resd 1
 amd_dequeue_on:     resd 1
+amd_qos_on:         resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1

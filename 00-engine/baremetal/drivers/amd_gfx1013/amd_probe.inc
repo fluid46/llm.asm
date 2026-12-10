@@ -989,6 +989,13 @@ api amd_early_init
     mov dword [amd_hqd_sel_vmid], AMD_HQD_SLOT_DEFAULT_VMID
     mov dword [amd_hqd_slot_packed], 0
 .slot_done:
+    ; \LLMQOS = add the six QOS/switch bits the working queue has and we lacked.
+    lea rdi, [amd_qos_name]
+    call amd_file_exists
+    test eax, eax
+    jz .noqos
+    mov dword [amd_qos_on], 1
+.noqos:
     ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
     ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately
     ; does not do this, because LOAD_IP_FW already placed the images. Turn it on

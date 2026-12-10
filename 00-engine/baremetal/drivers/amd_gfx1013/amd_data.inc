@@ -73,6 +73,7 @@ amd_cpucode_name:   dw __utf16__(`LLMCPUCODE`),0
 amd_tco_flag_name:  dw __utf16__(`LLMTCO`),0
 amd_tcohold_name:   dw __utf16__(`LLMTCOHOLD`),0
 amd_probe_flag_name: dw __utf16__(`LLMPROBE`),0
+amd_qos_name:       dw __utf16__(`LLMQOS`),0
 amd_poller_name:    dw __utf16__(`LLMPOLLER`),0
 amd_doorbell_name:  dw __utf16__(`LLMDOORBELL`),0
 amd_dequeue_name:   dw __utf16__(`LLMDEQUEUE`),0

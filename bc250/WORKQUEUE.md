@@ -163,7 +163,7 @@ ours `0x00005301` vs live `0x0be05301` - all five `*_SWITCH_QOS_EN` bits
 on the packet queue we are trying to wake. Recorded in
 `reference/linux-ground-truth/hqd-aql.md`.
 
-- [ ] F. Implement the live-equivalent `CP_HQD_PERSISTENT_STATE` (add the six QOS
+- [x] F. Implement the live-equivalent `CP_HQD_PERSISTENT_STATE` (add the six QOS
       bits) behind `\LLMQOS`, host-test the constant, and fold it into the same cycle
       as the dequeue fix. Do not deploy.
 

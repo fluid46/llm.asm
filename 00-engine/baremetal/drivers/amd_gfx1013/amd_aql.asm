@@ -58,6 +58,11 @@
 %define MQD_HDR_MAGIC             0xc0310800
 %define MQD_PRECOMPUTE            (1 << 0)        ; PRELOAD_REQ
 %define MQD_PRELOAD_SIZE          (0x53 << 8)
+; The six bits the working queue has and we lacked (measured 0x0be05301 vs our
+; 0x00005301): the five *_SWITCH_QOS_EN bits plus CACHE_FULL_PACKET_EN. PQ_SWITCH_QOS_EN
+; sits on the packet queue we are trying to wake, so this is a candidate for "described
+; but never scheduled". Opt-in via \LLMQOS so it is one variable in a cycle.
+%define MQD_QOS_BITS              ((1<<0x15)|(1<<0x16)|(1<<0x17)|(1<<0x18)|(1<<0x19)|(1<<0x1b))
 %define MQD_QUANTUM_VAL           (1 | (1 << 4) | (1 << 8))
 %define MQD_MQDCTL_PRIV           (1 << 8)        ; CP_MQD_CONTROL.PRIV_STATE
 %define MQD_IB_MIN_AVAIL          (3 << 0x14)
@@ -126,6 +131,10 @@ api amd_mqd_init
 
     ; persistent state + quantum
     mov eax, MQD_PRECOMPUTE | MQD_PRELOAD_SIZE
+    cmp dword [amd_qos_on], 0
+    je .no_qos
+    or eax, MQD_QOS_BITS
+.no_qos:
     mov [rbx+MQD_PERSISTENT_STATE], eax
     mov dword [rbx+MQD_QUANTUM], MQD_QUANTUM_VAL
     mov dword [rbx+MQD_QUEUE_PRIORITY], 0
