@@ -145,6 +145,7 @@ amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
 amd_dbg_words:      resd 8     ; synthetic entries appended to the register dump
 amd_dbg_n:          resd 1
+amd_tco_hold:       resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1
 %endif

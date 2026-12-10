@@ -232,6 +232,7 @@ api amd_boot_marker
 ;   efibootguard both CLEAR it), 1 = power off. We clear it so a wedge resets.
 ; edi=0 disarms (clear START_STOP).
 ; ----------------------------------------------------------------------------
+%define AMD_TCOHOLD_SECONDS 180          ; long enough for Linux to boot and the guard to clear it
 %define AMD_TCO_BASE      0xfed80b00
 %define AMD_TCO_PM_INDEX  0x0cd6
 %define AMD_TCO_PM_DATA   0x0cd7
@@ -963,6 +964,24 @@ api amd_early_init
     ; 0x48/0x4C plus the WDT_CONTROL/COUNT writes - is the one that arms it.
     ; This does, at zero risk, which is the only kind of evidence worth having on
     ; a board with no power cycles left.
+    ; \LLMTCOHOLD = arm the FCH TCO and DO NOT disarm, then hand back to Limine.
+    ; Nothing GPU-side runs, so the cycle cannot be what wedges. The point is the
+    ; *next* boot: a Linux boot whose amdgpu probe hangs on a half-initialised GPU
+    ; then resets itself instead of costing a power cycle (the community logs
+    ; document exactly that hang). The guard clears the timer on a good boot.
+    lea rdi, [amd_tcohold_name]
+    call amd_file_exists
+    test eax, eax
+    jz .notcohold
+    mov edi, AMD_TCOHOLD_SECONDS
+    call amd_watchdog_arm
+    mov dword [amd_tco_hold], eax     ; 1 = leave it armed on the way out
+    mov edi, 0xE0D                    ; marker: TCO held across the chainload
+    call amd_boot_marker_val
+    mov dword [amd_early_done], 1
+    mov eax, 1
+    jmp .out
+.notcohold:
     lea rdi, [amd_tco_flag_name]
     call amd_file_exists
     test eax, eax
@@ -1055,8 +1074,11 @@ api amd_early_init
     mov dword [amd_early_done], 1
     xor eax, eax
 .out:
+    cmp dword [amd_tco_hold], 0
+    jne .no_disarm              ; \LLMTCOHOLD: the timer must survive the chainload
     xor edi, edi
     call amd_watchdog_arm       ; never leave a watchdog armed for the TUI path
+.no_disarm:
     lea rdi, [amd_chain_name]
     call amd_file_exists
     test eax, eax

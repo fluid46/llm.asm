@@ -52,6 +52,7 @@
 %define AMD_POLL_ACTIVE             (1 << 30)
 %define AMD_POLL_PERIOD             0x10     ; PERIOD[7:0], poll interval
 %define AMD_DBE_ENABLE              0x2      ; CP_PQ_STATUS.DOORBELL_ENABLE (live = 1)
+%define AMD_DBE_UPDATED_EN          0x4      ; CP_PQ_STATUS.DOORBELL_UPDATED_EN: latch updates
 %define AMD_MEC_DOORBELL_RANGE_UPPER_LIVE 0x450 ; measured on the working GPU
 %define AMD_FLAG_POLLER             (1 << 4) ; BC_FLAGS: \LLMPOLLER present
 %define AMD_HQD_EOP_RPTR_IDX        40          ; 0x1fd1 - 0x1fa9
@@ -432,7 +433,11 @@ api amd_hqd_load
     ; the same, after activation, for any ring that uses a doorbell.
     cmp dword [amd_doorbell_on], 0
     je .no_db_enable
-    mov esi, AMD_DBE_ENABLE
+    ; DOORBELL_UPDATED (bit 0) only latches when DOORBELL_UPDATED_EN (bit 2) is
+    ; set. The working GPU leaves that off, which is why its CP_PQ_STATUS reads
+    ; 0x2 and ours did too - the bit said nothing. Enabling it turns "did the
+    ; doorbell reach the CP" into a measurement instead of an inference.
+    mov esi, AMD_DBE_ENABLE | AMD_DBE_UPDATED_EN
     mov edi, AMD_CP_PQ_STATUS
     call amd_wreg32
 .no_db_enable:

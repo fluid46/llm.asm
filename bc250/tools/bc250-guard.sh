@@ -95,5 +95,14 @@ if [ -f "$stamp" ] && ! grep -q '^MEASURED_DELAY=' "$stamp"; then
     fi
 fi
 
+# A \LLMTCOHOLD cycle leaves the FCH TCO armed across the chainload so that a
+# hanging amdgpu probe resets the board. On a boot that worked, it must be cleared
+# or the timer would fire later. Magic-close is the documented way to stop it.
+if [ -e /dev/watchdog ]; then
+    { exec 3>/dev/watchdog; printf 'V' >&3; exec 3>&-; } 2>/dev/null \
+        && say "watchdog timer cleared (magic close)" \
+        || say "could not clear the watchdog timer"
+fi
+
 say "guard done: default=$(efivar_get LoaderEntryDefault || true) one-shot=$(efivar_get LoaderEntryOneShot || true)"
 exit 0

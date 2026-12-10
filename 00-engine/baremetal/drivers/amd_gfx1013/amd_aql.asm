@@ -307,9 +307,13 @@ api amd_aql_submit
     mov eax, [rdx]
     mov [amd_dbg_words+8], eax
     push rdi
+    push rsi
+    push rdx
     mov edi, AMD_CP_PQ_STATUS
     call amd_rreg32
     mov [amd_dbg_words+12], eax
+    pop rdx
+    pop rsi
     pop rdi
 .no_db:
     mov eax, 1
