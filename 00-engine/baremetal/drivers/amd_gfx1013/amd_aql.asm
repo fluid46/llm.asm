@@ -320,6 +320,17 @@ api amd_aql_submit
     test rdx, rdx
     jz .no_db
     add rdx, DOORBELL_OFF_BYTES
+    ; A write to an aperture that does not decode is riskier than the read test that
+    ; returned 0xffffffff: it can stall the bus. Marker before and after, so a wedge
+    ; here is attributable instead of costing the cycle's data.
+    push rdi
+    push rsi
+    push rdx
+    mov edi, 0x8F4                   ; marker: about to write the doorbell
+    call amd_boot_marker
+    pop rdx
+    pop rsi
+    pop rdi
     mov eax, r12d
     mov [rdx], eax
     mov dword [rdx+4], 0
@@ -328,6 +339,14 @@ api amd_aql_submit
     ; which is the failure mode this whole path cannot otherwise distinguish.
     mov eax, [rdx]
     mov [amd_dbg_words+8], eax
+    push rdi
+    push rsi
+    push rdx
+    mov edi, 0x8F5                   ; marker: doorbell write returned
+    call amd_boot_marker
+    pop rdx
+    pop rsi
+    pop rdi
     push rdi
     push rsi
     push rdx
