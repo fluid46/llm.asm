@@ -718,6 +718,11 @@ amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
 amd_dbg_words:      resd 8
 amd_dbg_n:          resd 1
+amd_hqd_sel_meid:   resd 1
+amd_hqd_sel_pipe:   resd 1
+amd_hqd_sel_queue:  resd 1
+amd_hqd_sel_vmid:   resd 1
+amd_dequeue_on:     resd 1
 amd_tco_hold:       resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1
