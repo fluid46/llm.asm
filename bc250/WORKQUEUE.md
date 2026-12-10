@@ -80,3 +80,34 @@ By the time the operator returns: every one of the five remaining candidates in 
 plan is either implemented behind a flag and host-tested, or closed by source
 evidence with a citation — so the next cycle is a deploy-and-observe, not an
 investigation. The board must still be up on normal Linux.
+
+## Update 2026-12-10 ~04:55Z: Linux-side watchdog is the recovery net
+
+The EFI-armed TCO cannot survive POST (measured). A **Linux-armed** one can, because
+it is set after POST: `/root/bc250-tools/wd.sh` holds `/dev/watchdog` and pings every
+10 s. State is `active`, timeout 60 s. It deliberately does not depend on systemd
+(the host runs dinit; the board's systemd ignored RuntimeWatchdogUSec on re-exec).
+
+Consequence: work that runs *inside Linux* now has a real recovery path - if the
+kernel or the GPU bus wedges, pings stop and the machine resets itself. Work that
+requires a **boot** still has no net, which is why no-reboot/no-image-boot stands.
+
+Rules 1-3 still apply unchanged for the unattended shift.
+
+## New top item: run the driver under Linux (delegated)
+
+Delegated to a subagent on the `pi` default model (cheapest that will not run out):
+
+- [ ] 0. **UEFI shim harness** - load our driver asm in a host process with a fake
+      MMIO region and a shim for the EFI services it calls, so the bring-up and M2
+      code path can be executed at CPU speed with a full register write trace.
+      Phase 2 (not delegated, later) swaps the fake MMIO for a real BAR5 mmap inside
+      Linux, once the harness proves the code path.
+      Deliverable: `00-engine/baremetal/tests/uefi_shim/` + README + an asserting
+      test target.
+
+Note for phase 2 when it comes: taking the GPU from amdgpu requires unbinding it,
+and the community logs document that *rebinding* hangs the host. A reboot restores
+everything, and the Linux watchdog now guarantees a hung kernel recovers, so
+phase 2 is only acceptable with the watchdog `active` and the safe default entry in
+place.
