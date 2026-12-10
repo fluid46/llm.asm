@@ -1,0 +1,99 @@
+# The submit path: what the kernel actually does
+
+Written 2026-12-10, offline, after the board went down. Every claim below is a
+source citation, not an inference. It exists because three cycles were spent
+reconstructing this from fragments, and one of those cycles wedged the board.
+
+The question it answers: **how does a MEC queue's write pointer actually reach the
+CP on gfx10?** Everything else in the bring-up is verified against the kernel; this
+is the part that was not.
+
+## Answer
+
+There are exactly two mechanisms, and the driver only ever uses the first.
+
+1. **A doorbell write.** `gfx_v10_0_ring_set_wptr_compute()` (gfx_v10_0.c:8612):
+
+   ```c
+   if (ring->use_doorbell) {
+           atomic64_set((atomic64_t *)ring->wptr_cpu_addr, ring->wptr);
+           WDOORBELL64(ring->doorbell_index, ring->wptr);
+   } else {
+           dev_warn_once(adev->dev, "%s requires doorbell!\n", __func__);
+   }
+   ```
+
+   With no doorbell it writes **nothing** — no MMIO fallback exists for a MEC
+   queue (the `CP_RB0_WPTR` fallback is GFX-ring only). So a bare
+   `CP_HQD_PQ_WPTR_LO` write is not a supported submit, which is what our driver
+   currently does.
+
+2. **The CP write-pointer poller**, for queues with no doorbell. `kgd_hqd_load()`
+   (kfd_gfx_v10.c:240-283) arms it whenever `wptr != NULL`, which for KFD user
+   queues is always:
+
+   ```c
+   WREG32(CP_HQD_PQ_WPTR_POLL_ADDR,    lower_32_bits((uint64_t)wptr));
+   WREG32(CP_HQD_PQ_WPTR_POLL_ADDR_HI, upper_32_bits((uint64_t)wptr));
+   WREG32(CP_PQ_WPTR_POLL_CNTL1, get_queue_mask(adev, pipe_id, queue_id));
+   ```
+
+   Note what is *absent*: `CP_PQ_WPTR_POLL_CNTL.EN` is never written here, and
+   across the whole GFX driver the only access to that register is
+   `WREG32_FIELD15(GC, 0, CP_PQ_WPTR_POLL_CNTL, EN, 0)` in `kgd_hqd_destroy`
+   (gfx_v10_0.c:7053). So KFD arms a mask and an address and expects the poller to
+   already be running — either the field resets enabled on this part, or the CP
+   firmware sets it. **The driver never says, so we do not know.**
+
+   That matters because our driver writes `EN | PERIOD` there. It is an invented
+   value for a control register the reference never writes, and it went in during
+   the same cycle as two other untested writes. It is now behind `\LLMPOLLER`
+   (default off).
+
+## What the doorbell path needs
+
+All of it is now precedent-backed:
+
+| step | value | source |
+|---|---|---|
+| map BAR2 | PCI BAR index 2 | every queue that submits via doorbell |
+| `DOORBELL_OFFSET` in the MQD | `doorbell_index * 8` (bytes) | `CP_HQD_PQ_DOORBELL_CONTROL__DOORBELL_OFFSET_MASK = 0x0ffffffc`; the MEC range below is byte-based, and the live queue reads `0xe0000018` = offset `0x18` = index 3 |
+| `DOORBELL_EN` | 1 | `kgd_hqd_load` forces it before arming the poller |
+| `DOORBELL_BIF_DROP` | 1 for AQL | kfd_mqd_v10.c:210 — set only in the AQL branch |
+| `CP_MEC_DOORBELL_RANGE_LOWER` | `(kiq * 2) << 2` | gfx_v10_0.c:7125 — **bytes** |
+| `CP_MEC_DOORBELL_RANGE_UPPER` | `(userqueue_end * 2) << 2` | gfx_v10_0.c:7127 — bytes |
+| submit | write wptr to memory, then `WDOORBELL64(index, wptr)` | `set_wptr_compute` |
+
+`CP_PQ_STATUS.DOORBELL_ENABLE = 1` is set by the **KIQ** path only
+(gfx_v10_0.c:7146), *after* `CP_HQD_ACTIVE`, and only when the ring uses a
+doorbell. KFD's `kgd_hqd_load` does not touch it. So it is not obviously required
+for a user queue — do not set it without reason.
+
+`WDOORBELL64` writes 8 bytes at `BAR2 + index*8`, and the value written must equal
+the wptr word in memory (the `atomic64_set` immediately above it).
+
+## Consequences for our driver
+
+* `BAR2` was never captured — `amd_probe.inc` saved BAR0/BAR1/BAR3/BAR5 and
+  skipped index 2. Now recorded (`gpu_bar2`), not yet used.
+* Our MQD leaves `DOORBELL_OFFSET` at 0 and (before this pass) `DOORBELL_EN` at 0.
+  With `EN=1` forced and offset 0, our queue points the doorbell at index 0, which
+  belongs to whichever queue owns it. Nobody writes it, so this is probably inert —
+  but it is not the reference configuration.
+* The poller route remains viable and is the only one that needs no BAR2. It is
+  now the *experiment*, not the default: `\LLMPOLLER` sets `EN`, and the per-queue
+  mask plus `POLL_ADDR` are written either way, exactly as `kgd_hqd_load` does.
+
+## Order of experiments when the board returns
+
+One variable per cycle, using the per-step markers already in `hqd_load`
+(`0x8e7` doorbell, `0x8e8` poller, `0x8e9` EOP fetcher, `0x8ea` `ACTIVE`):
+
+1. Baseline: current image, `\LLMPOLLER` **off**, stages 6-8 off. If the MEC
+   answers and `RPTR` moves, everything invented tonight was unnecessary.
+2. `\LLMPOLLER` on. Does `POLL_ACTIVE` (bit 30) read back set? That is the direct
+   observation of whether the poller took, and it needs no inference.
+3. Doorbell: `BAR2 + DOORBELL_OFFSET` path with the range registers.
+
+The primitive-first rule applies: at each step, read `\LLMBOOT.DAT` and the
+register dump before deciding anything.

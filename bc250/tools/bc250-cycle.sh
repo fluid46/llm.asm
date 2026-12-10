@@ -223,6 +223,10 @@ marker_name() {
     235) echo "e9 bring-up returned";;
     3595) echo "e0b tco: WDT_CONTROL read back after our arming (payload)";;
     3596) echo "e0c tco: WDT_COUNT read back after our arming (payload)";;
+    3591) echo "e07 hqd_load: about to enable doorbell logic";;
+    3592) echo "e08 hqd_load: about to arm the wptr poller mask";;
+    3593) echo "e09 hqd_load: about to start the EOP fetcher";;
+    3594) echo "e0a hqd_load: about to activate the queue";;
     2129) echo "851 bootload probe: complete";;
     2130) echo "852 bootload probe: not complete (diagnostic only)";;
     61440|61441|61442|61443|61444|61445|61446|61447|61448|61449|61450|61451|61452|61453)

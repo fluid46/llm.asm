@@ -40,6 +40,14 @@
 %define AMD_CP_PQ_WPTR_POLL_CNTL1   (AMD_GC_BASE_DW + 0x1e24)
 %define AMD_CP_PQ_WPTR_POLL_CNTL    (AMD_GC_BASE_DW + 0x1e23)
 %define AMD_CP_PQ_STATUS            (AMD_GC_BASE_DW + 0x1e58)
+; Header offsets are 0x1dfc/0x1dfd with BASE_IDX 0; the absolute values (0x305c/
+; 0x305d) already include the GC segment base, so adding AMD_GC_BASE_DW to those
+; counts it twice. tests/reg_offsets.py catches exactly that.
+%define AMD_CP_MEC_DOORBELL_RANGE_LOWER (AMD_GC_BASE_DW + 0x1dfc)
+%define AMD_CP_MEC_DOORBELL_RANGE_UPPER (AMD_GC_BASE_DW + 0x1dfd)
+%ifndef AMD_DOORBELL_OFF_BYTES
+%define AMD_DOORBELL_OFF_BYTES      8      ; index 1 * 8 bytes; amd_aql.asm owns the index
+%endif
 %define AMD_POLL_EN                 (1 << 31)
 %define AMD_POLL_ACTIVE             (1 << 30)
 %define AMD_POLL_PERIOD             0x10     ; PERIOD[7:0], poll interval
@@ -384,6 +392,18 @@ api amd_hqd_load
     call amd_rreg32
     mov [amd_hqd_poll_cntl], eax
 .eopfetch:
+    ; Doorbell range for the MEC. Values are BYTES: gfx_v10_0.c:7125 writes
+    ; (kiq*2)<<2 and (userqueue_end*2)<<2, i.e. index*8. Ours is a single queue,
+    ; so the range spans just its own index.
+    cmp dword [amd_doorbell_on], 0
+    je .no_db_range
+    mov esi, AMD_DOORBELL_OFF_BYTES
+    mov edi, AMD_CP_MEC_DOORBELL_RANGE_LOWER
+    call amd_wreg32
+    mov esi, AMD_DOORBELL_OFF_BYTES + 8
+    mov edi, AMD_CP_MEC_DOORBELL_RANGE_UPPER
+    call amd_wreg32
+.no_db_range:
     ; "Start the EOP fetcher" - the queue does not read the ring until this is
     ; strobed. CP_HQD_EOP_RPTR.INIT_FETCHER is bit 31.
     ; Set the bit in the MQD's own eop_rptr rather than clobbering it:

@@ -67,6 +67,14 @@
 %define PQCTL_SLOT_BASED_WPTR     (2 << 0x12)
 %define PQCTL_QUEUE_FULL_EN       (1 << 0x0e)
 
+; Doorbell encoding, from kfd_mqd_v10.c and gfx_v10_0.c. The index is ours to
+; choose: any value the MEC doorbell range accepts (see amd_vm.asm). 1 keeps
+; clear of index 0, which the KIQ owns.
+%define AMD_DOORBELL_INDEX        1
+%define DOORBELL_OFF_BYTES        (AMD_DOORBELL_INDEX * 8)
+%define DOORBELL_CTL_OFFSET       (DOORBELL_OFF_BYTES & 0x0ffffffc)
+%define DOORBELL_CTL_BIF_DROP     0x2      ; AQL only (kfd_mqd_v10.c:210)
+
 ; --- HQD registers used for submit (absolute dword offsets) ---
 %define AMD_CP_HQD_PQ_WPTR_LO_REG   (AMD_GC_BASE_DW + 0x1fdf)
 %define AMD_CP_HQD_PQ_WPTR_HI_REG   (AMD_GC_BASE_DW + 0x1fe0)
@@ -142,7 +150,16 @@ api amd_mqd_init
     mov dword [rbx+MQD_PQ_RPTR], 0
     mov dword [rbx+MQD_PQ_WPTR_LO], 0
     mov dword [rbx+MQD_PQ_WPTR_HI], 0
-    mov dword [rbx+MQD_PQ_DOORBELL_CONTROL], 0   ; no doorbell
+    ; DOORBELL_OFFSET is in BYTES (mask 0x0ffffffc); kfd_mqd_v10.c:179 always
+    ; sets it from q->doorbell_off, and the AQL branch adds BIF_DROP. With no
+    ; doorbell we leave 0, which points at index 0 - inert, but not what the
+    ; reference does.
+    mov eax, DOORBELL_CTL_OFFSET | DOORBELL_CTL_BIF_DROP
+    cmp dword [amd_doorbell_on], 0
+    jne .db_set
+    xor eax, eax
+.db_set:
+    mov [rbx+MQD_PQ_DOORBELL_CONTROL], eax
     mov dword [rbx+MQD_PQ_WPTR_POLL_LO], 0
     mov dword [rbx+MQD_PQ_WPTR_POLL_HI], 0
     mov dword [rbx+MQD_IB_CONTROL], MQD_IB_MIN_AVAIL
@@ -272,6 +289,19 @@ api amd_aql_submit
     mov [rax], r12d
 .no_poll:
     call amd_hqd_deselect
+    ; Ring the doorbell if one is armed: write the same value to the memory word
+    ; (done above) and to BAR2 + index*8, exactly as set_wptr_compute does with
+    ; atomic64_set() then WDOORBELL64(). 8 bytes wide.
+    cmp dword [amd_doorbell_on], 0
+    je .no_db
+    mov rdx, [amd_doorbell_ptr]
+    test rdx, rdx
+    jz .no_db
+    add rdx, DOORBELL_OFF_BYTES
+    mov eax, r12d
+    mov [rdx], eax
+    mov dword [rdx+4], 0
+.no_db:
     mov eax, 1
     pop r12
     ret

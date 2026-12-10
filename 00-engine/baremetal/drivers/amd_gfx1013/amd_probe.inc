@@ -734,6 +734,13 @@ api amd_early_init
     mov [gpu_bar0], rax
     mov rax, [r12+16]
     mov [gpu_bar1], rax
+    ; BAR2 is the doorbell page. amdgpu maps it for every queue that submits
+    ; through a doorbell, and gfx_v10_0_ring_set_wptr_compute has no other way to
+    ; move a MEC write pointer: with use_doorbell false it prints "requires
+    ; doorbell!" and writes nothing. Recorded here (never dereferenced unless a
+    ; doorbell is actually armed) so the plumbing exists before it is needed.
+    mov rax, [r12+8+2*8]
+    mov [gpu_bar2], rax
     mov rax, [r12+32]
     mov [gpu_bar3], rax
     mov rax, [r12+8]
@@ -874,6 +881,19 @@ api amd_early_init
     jz .nopoller
     mov dword [amd_hqd_poll_enable], 1
 .nopoller:
+    ; \LLMDOORBELL = submit through BAR2 instead of the CP write-pointer poller.
+    ; This is what every KFD user queue actually does (set_wptr_compute writes a
+    ; doorbell or nothing at all), so it is the precedent-backed path - see
+    ; reference/submit-path.md. Off by default only because BAR2 has never been
+    ; touched on this board.
+    lea rdi, [amd_doorbell_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nodoorbell
+    mov dword [amd_doorbell_on], 1
+    mov rax, [gpu_bar2]
+    mov [amd_doorbell_ptr], rax
+.nodoorbell:
     ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
     ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately
     ; does not do this, because LOAD_IP_FW already placed the images. Turn it on

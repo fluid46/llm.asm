@@ -75,6 +75,7 @@ gpu_pci_record: resq 1
 m0_stage: resd 1
 gpu_bar0: resq 1
 gpu_bar1: resq 1
+gpu_bar2: resq 1          ; doorbell page (amdgpu maps BAR2 for doorbells)
 gpu_bar3: resq 1
 gpu_pci_id: resd 1
 
@@ -142,6 +143,8 @@ amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
+amd_doorbell_on:    resd 1
+amd_doorbell_ptr:   resq 1
 %endif
 resd 1
 gpu_name_ptr: resq 1

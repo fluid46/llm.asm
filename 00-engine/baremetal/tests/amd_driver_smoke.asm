@@ -86,6 +86,7 @@ _start:
     call test_gpuvm
     call test_telemetry
     call test_alloc
+    call test_doorbell
 
     mov edi, [failures]                   ; exit(failures)
     mov eax, 60
@@ -1957,6 +1958,86 @@ test_alloc:
     ret
 
 ; ---------------------------------------------------------------------------
+; Doorbell path: byte offsets and range values, from kfd_mqd_v10.c and
+; gfx_v10_0.c. The MEC range is in BYTES (index*8) and DOORBELL_OFFSET is masked
+; to 0x0ffffffc, so both derive from the same index and must agree.
+test_doorbell:
+    ; --- MQD carries DOORBELL_OFFSET | BIF_DROP when a doorbell is armed ---
+    mov dword [amd_doorbell_on], 1
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000   ; mqd va
+    mov rdx, 0x0000000300002000   ; ring va
+    mov ecx, 4096                 ; ring bytes
+    xor r8d, r8d                  ; vmid 0
+    mov r9, 0x0000000400003000    ; eop va
+    lea r10, [rptr_report_buf]
+    call amd_mqd_init
+    lea rbx, [mqd_buf]
+    mov eax, [rbx+MQD_PQ_DOORBELL_CONTROL]
+    cmp eax, 0x0a                 ; index 1 -> 8 bytes, plus AQL BIF_DROP
+    jne .fail
+
+    ; --- hqd_load programs the MEC range in BYTES: 8 and 16 ---
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_MEC_DOORBELL_RANGE_LOWER
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_CP_MEC_DOORBELL_RANGE_UPPER
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [mqd_buf]
+    mov rsi, 0x0000000200001000
+    mov rdx, 0x0000000300002000
+    mov ecx, 4096
+    xor r8d, r8d
+    mov r9, 0x0000000400003000
+    lea r10, [rptr_report_buf]
+    call amd_hqd_load
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_MEC_DOORBELL_RANGE_LOWER
+    mov ecx, [rbx+rax*4]
+    cmp ecx, 8
+    jne .fail
+    mov eax, AMD_CP_MEC_DOORBELL_RANGE_UPPER
+    mov ecx, [rbx+rax*4]
+    cmp ecx, 16
+    jne .fail
+
+    ; --- submit rings the doorbell at BAR2 + 8 with the packet count ---
+    lea rax, [fake_bar2]
+    mov [amd_doorbell_ptr], rax
+    lea rax, [aql_ring]
+    mov [amd_aql_ring_base], rax
+    mov dword [amd_aql_wptr], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov esi, 0x10                 ; 16 dwords = one 64-byte AQL packet
+    call amd_aql_submit
+    test eax, eax
+    jz .fail
+    cmp dword [fake_bar2+8], 1    ; wptr counts 64-byte packets
+    jne .fail
+    cmp dword [fake_bar2+12], 0   ; upper half stays 0
+    jne .fail
+    ; and with the doorbell off nothing may be written there
+    mov dword [amd_doorbell_on], 0
+    mov dword [fake_bar2+8], 0xdead
+    mov esi, 0x20
+    call amd_aql_submit
+    cmp dword [fake_bar2+8], 0xdead
+    jne .fail
+    ret
+.fail:
+    mov dword [amd_doorbell_on], 0
+    lea rdi, [msg_doorbell]
+    call print
+    inc dword [failures]
+    ret
+
+
+; ---------------------------------------------------------------------------
 print:
     push rdi
     xor edx, edx
@@ -1997,6 +2078,7 @@ section .data
 failures:     dd 0
 hx2:          db "00", 0
 msg_nl2:      db 10, 0
+msg_doorbell:        db "FAIL: doorbell encoding", 10, 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
 msg_cu_unlock: db "FAIL: amd_enable_all_cus", 10, 0
@@ -2043,6 +2125,8 @@ amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
+amd_doorbell_on:    resd 1
+amd_doorbell_ptr:   resq 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1
@@ -2113,4 +2197,5 @@ fw_rlc:             resb 0x200
 desc2:              resq 6
 gpu_arena2:         resb 16*4096
 aql_ring:           resb 4096
+fake_bar2:          resb 256
 kern_img:           resb 0x2000
