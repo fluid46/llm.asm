@@ -103,3 +103,69 @@ One variable per cycle, using the per-step markers already in `hqd_load`
 
 The primitive-first rule applies: at each step, read `\LLMBOOT.DAT` and the
 register dump before deciding anything.
+
+
+---
+
+# The doorbell was not enough: the MEC needs MAP_QUEUES (2026-12-10, on silicon)
+
+Two cycles were spent on the doorbell hypothesis. The first deployed the doorbell
+path and it timed out; the second instrumented it and produced the evidence below.
+Both cycles are recorded in `HARDWARE_LOG.md`.
+
+## What the instrumented cycle measured
+
+From `\LLMR7.DAT`, synthetic facts tagged `0xF0000+n`:
+
+| fact | value | meaning |
+|---|---|---|
+| `0xF0000` BAR2 | `0xd0000000` | the probe found the doorbell BAR; `lspci` agrees (2 MiB) |
+| `0xF0002` doorbell read back | `0` | ambiguous on its own — doorbell apertures are typically write-only |
+| `0xF0003` `CP_PQ_STATUS` after the ring | `0` | `DOORBELL_UPDATED` never set: the CP saw no doorbell update |
+| `0xF0004` rptr word in our memory | `0` | the CP never fetched, matching `CP_HQD_PQ_RPTR = 0` |
+
+And the register file was already correct and unchanged: `CP_HQD_ACTIVE=1`,
+`CP_HQD_PQ_DOORBELL_CONTROL=0x4000000a` (EN | offset 8 | BIF_DROP),
+`CP_PQ_STATUS=2` at load time (DOORBELL_ENABLE), `CP_HQD_PQ_WPTR_LO=1`,
+`CP_HQD_ERROR=0`.
+
+So: the queue descriptor is right, the doorbell is enabled, the write pointer
+arrived, the CP reported no error — and it never fetched, and never even registered
+a doorbell update.
+
+## Why
+
+`gfx_v10_0_map_queues()` (gfx_v10_0.c:3747) exists precisely to tell the MEC about a
+queue, and it is not a register write. It emits a PM4 packet on the **KIQ ring**:
+
+```c
+amdgpu_ring_write(kiq_ring, PACKET3(PACKET3_MAP_QUEUES, 5));
+amdgpu_ring_write(kiq_ring,
+        PACKET3_MAP_QUEUES_QUEUE_SEL(0) | PACKET3_MAP_QUEUES_VMID(0) |
+        PACKET3_MAP_QUEUES_QUEUE(ring->queue) | PACKET3_MAP_QUEUES_PIPE(ring->pipe) |
+        PACKET3_MAP_QUEUES_ME((ring->me == 1 ? 0 : 1)) |
+        PACKET3_MAP_QUEUES_QUEUE_TYPE(0) | PACKET3_MAP_QUEUES_ALLOC_FORMAT(0) |
+        PACKET3_MAP_QUEUES_ENGINE_SEL(eng_sel) | PACKET3_MAP_QUEUES_NUM_QUEUES(1));
+amdgpu_ring_write(kiq_ring, PACKET3_MAP_QUEUES_DOORBELL_OFFSET(ring->doorbell_index));
+amdgpu_ring_write(kiq_ring, lower_32_bits(mqd_addr));
+```
+
+The second argument is the **doorbell index** and the third is the MQD address. That
+is the association the hardware was missing: an MQD loaded into the HQD register
+file makes a queue *described*, not *scheduled*, and a doorbell write is attributed
+to a queue only once the MEC has been told that index belongs to it.
+
+This is also why KFD's `kgd_hqd_load` never writes `CP_PQ_WPTR_POLL_CNTL.EN` and why
+`set_wptr_compute` can simply write a doorbell: in amdgpu, `map_queues` has already
+run. We reproduced the load and skipped the mapping.
+
+## Consequence for the port
+
+The M2 gate needs a **KIQ**: kernel compute ring 0 on ME1/pipe0/queue0, driven by
+PM4 packets, with one `MAP_QUEUES` for the user queue. `gfx_v10_0_kiq_init_queue()`
+is the reference: `kiq_setting` (GRBM_GFX_INDEX routing), MQD build, `MAP_QUEUES`
+for the KIQ itself with `ENGINE_SEL(1)`, then the ring base/control and a doorbell.
+
+Both hypotheses are now closed by measurement: the poller is off on a working system
+(`CP_PQ_WPTR_POLL_CNTL = 0`, `_CNTL1 = 0`), and the doorbell alone does not wake a
+queue that the MEC has never been told about.
