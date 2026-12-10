@@ -360,6 +360,13 @@ api amd_m2_run
     ; facts (0xF0004 rptr word, 0xF0005 CP error), and LLMR6.DAT taken right after the
     ; load. So it is now opt-in via \LLMDUMP for someone investigating with a power
     ; switch to hand.
+    ; Globals-only dump: reads the static table (no queue selection), which is what
+    ; wedges, plus the synthetic facts captured before the block copy. This is the data
+    ; every cycle needs, and it is safe.
+    mov edi, 6
+    call amd_reg_dump
+    ; The per-queue HQD dump reads CP_HQD_* with ME1 selected and hangs the bus
+    ; (measured twice). Opt-in only.
     cmp dword [amd_dump_hqd_on], 0
     je .skip_hqd_dump
     call amd_m2_dump_hqd
