@@ -990,6 +990,21 @@ api amd_early_init
     mov dword [amd_hqd_slot_packed], 0
 .slot_done:
     ; \LLMWPTRSYNC = reconcile CP_HQD_PQ_WPTR with the queue's current RPTR.
+    ; \LLMDUMP = allow the per-queue HQD dump after an M2 failure. It wedges this
+    ; board, so it is opt-in.
+    lea rdi, [amd_dump_hqd_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nodumphqd
+    mov dword [amd_dump_hqd_on], 1
+.nodumphqd:
+    ; \LLMSCHED = enable the RLC scheduler slot for our queue.
+    lea rdi, [amd_sched_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nosched
+    mov dword [amd_sched_on], 1
+.nosched:
     lea rdi, [amd_wptrsync_name]
     call amd_file_exists
     test eax, eax

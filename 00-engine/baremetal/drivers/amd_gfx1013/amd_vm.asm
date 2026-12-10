@@ -36,6 +36,7 @@
 %define AMD_CP_HQD_PQ_RPTR          (AMD_GC_BASE_DW + 0x1fb3)
 %define AMD_CP_HQD_PQ_WPTR_LO       (AMD_GC_BASE_DW + 0x1fdf)
 %define AMD_CP_HQD_ERROR            (AMD_GC_BASE_DW + 0x1fdc)
+%define AMD_RLC_CP_SCHEDULERS       (AMD_GC_SEG1_DW + 0x4caa)
 %define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
 ; CP_HQD_ACTIVE sits inside that window; it is written last, not in order.
 %define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
@@ -581,6 +582,31 @@ api amd_hqd_load
     mov edi, AMD_CP_PQ_STATUS
     call amd_wreg32
 .no_db_enable:
+    ; \LLMSCHED. Measured: our RLC_CP_SCHEDULERS reads 0x58504840, the working GPU reads
+    ; 0x5850c0c8 - the same me/pipe map with the enable bits (0x80) clear. The RLC knows
+    ; which queues exist and is never told to schedule them. Mirrors kiq_setting: keep
+    ; the other bytes, put our me/pipe/queue in slot 0, OR 0x80.
+    cmp dword [amd_sched_on], 0
+    je .no_sched
+    mov edi, AMD_RLC_CP_SCHEDULERS
+    call amd_rreg32
+    and eax, 0xffffff00
+    mov ecx, [amd_hqd_sel_meid]
+    and ecx, 3
+    shl ecx, 5
+    mov edx, [amd_hqd_sel_pipe]
+    and edx, 3
+    shl edx, 3
+    or ecx, edx
+    mov edx, [amd_hqd_sel_queue]
+    and edx, 7
+    or ecx, edx
+    or ecx, 0x80
+    or eax, ecx
+    mov esi, eax
+    mov edi, AMD_RLC_CP_SCHEDULERS
+    call amd_wreg32
+.no_sched:
 .ok:
     call amd_hqd_deselect
     mov eax, 1

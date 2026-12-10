@@ -2536,6 +2536,7 @@ amd_dequeue_on:     resd 1
 amd_qos_on:         resd 1
 amd_wptrsync_on:    resd 1
 amd_sched_on:       resd 1
+amd_dump_hqd_on:    resd 1
 amd_hqd_live_rptr:  resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1

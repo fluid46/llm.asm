@@ -353,7 +353,17 @@ api amd_m2_run
     ; is 0x8fa and we know the prior failval is the real verdict.
     mov edi, 0x8FA
     call amd_boot_marker
+    ; The per-queue HQD dump is what wedges this board. Measured twice: cycle 3 on
+    ; 2026-12-09 and cycle 3 again on 2026-12-10 both reached marker 0x8fa (this dump)
+    ; and then hung the bus hard enough to need a power cycle, losing the cycle's whole
+    ; result. Everything it was meant to show is already captured safely: the pre-copy
+    ; facts (0xF0004 rptr word, 0xF0005 CP error), and LLMR6.DAT taken right after the
+    ; load. So it is now opt-in via \LLMDUMP for someone investigating with a power
+    ; switch to hand.
+    cmp dword [amd_dump_hqd_on], 0
+    je .skip_hqd_dump
     call amd_m2_dump_hqd
+.skip_hqd_dump:
     xor eax, eax
     jmp .out
 .fail:

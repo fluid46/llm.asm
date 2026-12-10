@@ -75,6 +75,8 @@ amd_tcohold_name:   dw __utf16__(`LLMTCOHOLD`),0
 amd_probe_flag_name: dw __utf16__(`LLMPROBE`),0
 amd_qos_name:       dw __utf16__(`LLMQOS`),0
 amd_wptrsync_name:  dw __utf16__(`LLMWPTRSYNC`),0
+amd_sched_name:     dw __utf16__(`LLMSCHED`),0
+amd_dump_hqd_name:  dw __utf16__(`LLMDUMP`),0
 amd_poller_name:    dw __utf16__(`LLMPOLLER`),0
 amd_doorbell_name:  dw __utf16__(`LLMDOORBELL`),0
 amd_dequeue_name:   dw __utf16__(`LLMDEQUEUE`),0
