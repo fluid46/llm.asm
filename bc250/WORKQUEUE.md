@@ -1,0 +1,79 @@
+# WORKQUEUE — autonomous agenda (operator away, NO POWER CYCLES AVAILABLE)
+
+Written 2026-12-10 ~04:40Z. The operator is away for ~6 hours and cannot power
+cycle. **A wedge is therefore fatal to the session**, not merely annoying.
+
+## Hard rules — violate none of these
+
+1. **No EFI image boots.** Not `LLM-ASM-BC250`, not via one-shot, not "just the
+   probe". The probe is safe by design, but a boot that fails for any other reason
+   leaves the board stuck.
+2. **No reboots.** Not into Linux, not anything. The board is up and healthy; keep
+   it that way.
+3. **No GPU writes from Linux either.** No `umr -w`, no amdgpu module reloads, no
+   KFD queue creation that could disturb the display/GPU, no `modprobe -r`.
+   Read-only umr (`-r`), sysfs reads, file reads: fine.
+4. If the board stops answering, **stop touching it**, write down what you were
+   doing, and continue with host-only work. Do not retry in a loop.
+5. Commit and push after each item. Update this file's checkboxes.
+
+## Context you need
+
+- Board: `bc250@192.168.50.222`, currently on normal Linux with amdgpu loaded
+  (`/dev/kfd` present). Safe default for the *next* boot is `Linux-no-amdgpu`, and
+  the one-shot is consumed, so a future boot returns to the safe entry.
+- Repo `/home/dan/dev/llm.asm-bc250`, branch `bc250-gfx1013`.
+- Root shell: `sudo -S -p '' <cmd> < /home/dan/.t3/userdata/secrets/files/f7c3ada47f015b6513befd4235d6db6e`
+- Host tests: `cd 00-engine/baremetal && nasm -w-reloc-rel-dword -f elf64 -I. -o /tmp/f.o tests/amd_driver_smoke.asm && ld -static -nostdlib -o /tmp/f /tmp/f.o && /tmp/f` (exit 0 = pass), `python3 tests/reg_offsets.py`, `python3 tests/flag_names.py`, `make -C 00-engine/baremetal amd-tests TARGET=amd-gfx1013`.
+- **`/tmp` does not survive a reboot on the board.** Ship persistent files to `/root`.
+- M2 is blocked because the MEC never fetches a correctly-described queue. See
+  `bc250/plans/2026-12-10-m2-scheduling-plan.md` and `reference/submit-path.md`.
+- Top candidate: `RLC_CP_SCHEDULERS` — live working value `0x5850c0c8`
+  (enable(bit7) | me=2 | pipe=1 | queue=0). We never write it.
+
+## Queue (do in order; check off and commit as you go)
+
+- [ ] 1. Decode `RLC_CP_SCHEDULERS = 0x5850c0c8` completely from the header
+      (`gc_10_1_0_sh_mask.h` field list) — not just my low-byte guess. Write down
+      every field and value. Confirm the bit-7 "enable" claim against the source
+      comment in `gfx_v10_0_kiq_setting`.
+- [ ] 2. Decide what our driver should write, and for which ME/pipe/queue. Our
+      queue is loaded at ME1/pipe0/queue0 (`amd_hqd_select 1 0 0 0`), while the
+      working KIQ is me=2/pipe=1/queue=0. Determine whether we are even on the same
+      slot the RLC was told about. **This may be the actual bug: a slot mismatch.**
+- [ ] 3. Implement a `\LLMSCHED` flag: write `RLC_CP_SCHEDULERS` in the
+      `kiq_setting()` form for our queue, then read it back and record it as a
+      synthetic dump fact (`0xF0005`). Host-test the encoding. Do NOT deploy or
+      boot it.
+- [ ] 4. Do the same read-back for `CP_PQ_STATUS` after setting
+      `DOORBELL_UPDATED_EN`, so the next cycle can prove whether a doorbell lands.
+      Already partly done — verify the encoding and host test it.
+- [ ] 5. Compare `CP_HQD_PERSISTENT_STATE`: live `0x0be05301` vs ours. Decode both
+      field by field from the mask header; list what we are missing and whether
+      each missing bit plausibly gates fetching.
+- [ ] 6. Audit the AQL packet we emit against the AQL spec (64-byte header: kind=2,
+      dims, workgroup, grid, kernel_object, kernarg_address, completion_signal,
+      packet header). Host-test the field placement against the spec layout.
+- [ ] 7. Add the newly measured live values to `bc250/emulation/report.py` EXPECT
+      (IB_CONTROL=0x00300000, EOP_CONTROL=8, PERSISTENT_STATE, DOORBELL offset 6)
+      so future captures are checked against them automatically.
+- [ ] 8. Read the KFD user-queue path once more and write down **exactly** what a
+      user AQL queue does that a kernel queue does not (map_queues, doorbell
+      allocation, VMID, HWS vs direct). Produce a two-column table. This is the
+      crux of "described but not scheduled".
+- [ ] 9. Write the rung-2 plan: after M2 passes, compare `k_gemv_q8_0` GPU output
+      against a CPU reference. Define the test, the tolerance, the harness.
+- [ ] 10. Review the five kernels in `00-engine/kernels/gfx1013` for gfx1013
+      correctness (implicit vcc, no SGPR src1 in VOPC, V_DOT4 for int8). Report any
+      suspect instruction.
+- [ ] 11. Update `HARDWARE_LOG.md` and `PROJECT_STATUS.md` with the oracle findings
+      and the TCO negative result.
+- [ ] 12. When the queue is empty: re-read the plan, add more host-only analysis.
+      Never idle, never boot.
+
+## Definition of a good shift
+
+By the time the operator returns: every one of the five remaining candidates in the
+plan is either implemented behind a flag and host-tested, or closed by source
+evidence with a citation — so the next cycle is a deploy-and-observe, not an
+investigation. The board must still be up on normal Linux.
