@@ -10,8 +10,11 @@
 #
 # Run as root on the board. It reboots the machine.
 set -u
-WDT_TIMEOUT=${WDT_TIMEOUT:-30}
-PANIC_TIMEOUT=${PANIC_TIMEOUT:-45}
+# The gap has to dwarf POST time, or the two outcomes look alike: a 30 s watchdog
+# plus ~15 s of POST is the same wall-clock as a 45 s panic backstop plus none.
+# 20 vs 120 leaves a minute of daylight between them.
+WDT_TIMEOUT=${WDT_TIMEOUT:-20}
+PANIC_TIMEOUT=${PANIC_TIMEOUT:-120}
 
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 
@@ -51,7 +54,7 @@ echo "== record the time, then panic (the watchdog is the only thing that can sa
     echo "WDT_TIMEOUT=$WDT_TIMEOUT"
     echo "PANIC_TIMEOUT=$PANIC_TIMEOUT"
 } > /var/log/bc250-tco-test.stamp
-echo "   panic at $(date -Is); if the box returns in ~${WDT_TIMEOUT}s the TCO fired" | tee -a /var/log/bc250-tco-test.stamp
+echo "   panic at $(date -Is); TCO -> back in ~$((WDT_TIMEOUT+15))s incl. POST, backstop -> ~$((PANIC_TIMEOUT+15))s" | tee -a /var/log/bc250-tco-test.stamp
 sync
 echo c > /proc/sysrq-trigger
 sleep 300

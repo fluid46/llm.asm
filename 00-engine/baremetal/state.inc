@@ -94,7 +94,7 @@ amd_bringup_stage:  resd 1
 amd_early_done:     resd 1
 amd_fb_bar:         resq 1
 amd_psp_fence_seq:  resd 1
-amd_regdump_buf:    resb 12 + 56*8
+amd_regdump_buf:    resb 12 + 80*8
 amd_marker_payload: resq 1
 amd_low_addr:       resq 1
 amd_psp_low_base:   resq 1
@@ -143,6 +143,8 @@ amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
+amd_dbg_words:      resd 8     ; synthetic entries appended to the register dump
+amd_dbg_n:          resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1
 %endif

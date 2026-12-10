@@ -102,15 +102,17 @@ if [ -f "$stamp" ]; then
     boot_epoch=${BOOT_EPOCH:-$(date -d "$(uptime -s)" +%s 2>/dev/null || echo 0)}
     if [ "${panic_epoch:-0}" -gt 0 ] && [ "$boot_epoch" -gt "$panic_epoch" ]; then
         delay=$((boot_epoch - panic_epoch))
-        # Within a few seconds of the watchdog timeout means the TCO fired.
-        if [ "$delay" -ge $((wdt - 5)) ] && [ "$delay" -le $((wdt + 10)) ]; then
-            pass "watchdog fired ~${delay}s after the panic (timeout ${wdt}s)"
+        # The delay includes POST, which is why the gap between the two outcomes
+        # matters more than either number: TCO gives wdt+POST, the backstop gives
+        # pan+POST. Anything comfortably before the backstop could fire is the TCO.
+        if [ "$delay" -lt $((pan - 15)) ]; then
+            pass "reset ~${delay}s after the panic - the TCO fired (timeout ${wdt}s + POST)"
             why "observed, not assumed: a hung SoC will reset itself"
         elif [ "$delay" -ge $((pan - 5)) ]; then
             bad "reset came at ~${delay}s - the panic backstop (${pan}s), NOT the watchdog"
             why "a hard hang has no software backstop; a wedge would need a power cycle"
         else
-            warn "reset came at ~${delay}s, expected ${wdt}s or ${pan}s - inspect $stamp"
+            warn "reset came at ~${delay}s, ambiguous against ${wdt}s+POST / ${pan}s+POST - rerun with a wider gap"
         fi
     else
         bad "watchdog test has not completed (see $stamp)"

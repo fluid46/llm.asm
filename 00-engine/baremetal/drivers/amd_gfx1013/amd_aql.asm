@@ -301,6 +301,16 @@ api amd_aql_submit
     mov eax, r12d
     mov [rdx], eax
     mov dword [rdx+4], 0
+    ; Read it back: proves the BAR2 window is writable from the EFI app. A value
+    ; that does not stick means the write never reached the doorbell aperture,
+    ; which is the failure mode this whole path cannot otherwise distinguish.
+    mov eax, [rdx]
+    mov [amd_dbg_words+8], eax
+    push rdi
+    mov edi, AMD_CP_PQ_STATUS
+    call amd_rreg32
+    mov [amd_dbg_words+12], eax
+    pop rdi
 .no_db:
     mov eax, 1
     pop r12

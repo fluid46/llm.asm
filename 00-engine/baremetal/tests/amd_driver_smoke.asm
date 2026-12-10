@@ -2169,6 +2169,21 @@ test_doorbell:
     test ecx, AMD_DBE_ENABLE
     jz .fail
 
+    ; --- the doorbell write must be readable back (proves the BAR is writable) ---
+    mov dword [amd_doorbell_on], 1        ; the previous check left it off
+    lea rax, [fake_bar2]
+    mov [amd_doorbell_ptr], rax
+    mov dword [amd_dbg_words+8], 0
+    mov dword [amd_dbg_words+12], 0
+    mov esi, 0x10
+    call amd_aql_submit
+    mov eax, [amd_dbg_words+8]
+    cmp eax, 1                    ; the value we rang with
+    jne .fail
+    mov eax, [amd_dbg_words+12]   ; CP_PQ_STATUS as seen right after the ring
+    test eax, eax
+    jz .fail
+
     ; --- submit rings the doorbell at BAR2 + 8 with the packet count ---
     lea rax, [fake_bar2]
     mov [amd_doorbell_ptr], rax
@@ -2291,6 +2306,8 @@ amd_aql_wptr:       resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
+amd_dbg_words:      resd 8
+amd_dbg_n:          resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1
 gpu_bar0:           resq 1

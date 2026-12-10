@@ -344,11 +344,31 @@ api amd_reg_dump
     mov [rbx+4], r12d
     lea r13, [amd_regdump_tab]
     mov r14d, [amd_regdump_n]
-    mov [rbx+8], r14d
+    mov eax, r14d
+    add eax, [amd_dbg_n]
+    mov [rbx+8], eax                    ; count = registers + synthetic facts
     xor r15d, r15d
 .fill:
     cmp r15d, r14d
+    jb .reg
+    ; Synthetic entries: values the driver knows but that are not registers
+    ; (the doorbell BAR, whether the doorbell write was seen, the rptr word the
+    ; CP writes into our memory). They are tagged 0xF0000+n so they cannot be
+    ; mistaken for a hardware offset, and they share the dump's record format so
+    ; no new file or parser is needed.
+    mov eax, r15d
+    sub eax, r14d
+    cmp eax, [amd_dbg_n]
     jae .write
+    mov ecx, 0xF0000
+    add ecx, eax
+    mov [rbx+12+r15*8], ecx
+    lea rdx, [amd_dbg_words]
+    mov ecx, [rdx+rax*4]
+    mov [rbx+16+r15*8], ecx
+    inc r15d
+    jmp .fill
+.reg:
     mov eax, [r13+r15*4]
     mov [rbx+12+r15*8], eax
     mov edi, eax
@@ -380,6 +400,7 @@ api amd_reg_dump
     mov rax, [rdi+0x38]                 ; SetPosition(0)
     call efi_call
     mov eax, r14d
+    add eax, [amd_dbg_n]
     shl rax, 3
     add rax, 12
     mov [amd_marker_size], rax
@@ -893,6 +914,11 @@ api amd_early_init
     mov dword [amd_doorbell_on], 1
     mov rax, [gpu_bar2]
     mov [amd_doorbell_ptr], rax
+    ; evidence for the dump: did the probe even find a doorbell BAR?
+    mov dword [amd_dbg_n], 5
+    mov [amd_dbg_words+0], eax
+    shr rax, 32
+    mov [amd_dbg_words+4], eax
 .nodoorbell:
     ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
     ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately

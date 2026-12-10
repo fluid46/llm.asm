@@ -341,7 +341,9 @@ api amd_m2_run
     mov rax, [amd_aql_wptr_poll]
     test rax, rax
     jz .no_rptr
-    mov esi, [rax-4]
+    mov eax, [rax-4]
+    mov [amd_dbg_words+16], eax      ; rptr word written by the CP, not by us
+    mov esi, eax
     mov edi, 0x8FB
     call amd_boot_marker_val
 .no_rptr:
