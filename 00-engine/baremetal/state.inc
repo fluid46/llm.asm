@@ -154,7 +154,7 @@ amd_wptrsync_on:    resd 1
 amd_sched_on:       resd 1
 amd_dump_hqd_on:    resd 1
 amd_hqd_live_rptr:  resd 1   ; \LLMDEQUEUE -> amd_hqd_dequeue before amd_hqd_load
-amd_dbg_words:      resd 8     ; synthetic entries appended to the register dump
+amd_dbg_words:      resd 16   ; facts 0..15; keep >= (max index+1)     ; synthetic entries appended to the register dump
 amd_dbg_n:          resd 1
 amd_tco_hold:       resd 1
 amd_doorbell_on:    resd 1

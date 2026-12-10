@@ -716,7 +716,7 @@ amd_aql_wptr:     resq 1
 amd_aql_wptr_poll:  resq 1
 amd_hqd_poll_cntl:  resd 1
 amd_hqd_poll_enable: resd 1
-amd_dbg_words:      resd 8
+amd_dbg_words:      resd 16   ; facts 0..15; keep >= (max index+1)
 amd_dbg_n:          resd 1
 amd_hqd_sel_meid:   resd 1
 amd_hqd_sel_pipe:   resd 1

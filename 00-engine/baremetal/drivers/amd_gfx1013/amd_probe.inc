@@ -990,6 +990,33 @@ api amd_early_init
     mov dword [amd_hqd_slot_packed], 0
 .slot_done:
     ; \LLMWPTRSYNC = reconcile CP_HQD_PQ_WPTR with the queue's current RPTR.
+    ; Is gpu_bar2 even the runtime address? Read BAR2 low dword straight from PCI
+    ; config (ECAM + 0x18) and record it, then test decode at THAT address rather
+    ; than at the discovery-table value. If the two disagree, the table was stale
+    ; and every doorbell write went to the wrong place.
+    push r15                        ; MUST preserve: the bring-up keeps state in r15
+    mov r15, [gpu_ecam]
+    test r15, r15
+    jz .no_ecam_test_pop
+    mov eax, [r15+0x18]
+    mov [amd_dbg_words+32], eax        ; fact 0xF0008: ECAM BAR2 low
+    and eax, 0xfffffff0
+    test eax, eax
+    jz .no_ecam_test_pop
+    push rbx
+    mov rbx, rax
+    add rbx, 0x400
+    mov eax, 0xa5a5a5a5
+    mov [rbx], eax
+    mov eax, [rbx]
+    mov [amd_dbg_words+36], eax        ; fact 0xF0009: readback at ECAM addr
+    pop rbx
+    cmp dword [amd_dbg_n], 10
+    jae .no_ecam_test_pop
+    mov dword [amd_dbg_n], 10
+.no_ecam_test_pop:
+    pop r15
+.no_ecam_test:
     ; BAR2 decode test. Cycle 7 wrote the doorbell and read back 0xffffffff - the
     ; all-ones pattern of an undecoded PCI window rather than storage - and
     ; CP_PQ_STATUS read 0 instead of the value we wrote. Before building a PM4/KIQ
