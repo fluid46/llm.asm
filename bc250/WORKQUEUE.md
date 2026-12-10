@@ -137,3 +137,39 @@ community clones. Record in the commit message which sources were checked.
 
 Applies especially to: firmware versions, the 40 CU unlock, MEC behaviour, and
 anything about queue scheduling.
+
+## ~05:10Z: research changes the top of the queue
+
+`reference/community-research-2026-12-10.md` (commit c72bd25) says three things that
+redirect us:
+
+1. **Our direction is not wasted.** No public bare-metal/UEFI gfx1013 compute exists.
+   Closest precedents: `D-Ogi/amdgpu-wddm` (Windows miniport brings up RLC/KIQ/MEC +
+   8 compute queues, all 11 ring tests pass) and `superkeka/KytyPS5-Native`.
+2. **The MEC retains a queue's fetch state across a halt, outside `CP_HQD_*`**
+   (amdgpu-wddm M44/M58). A second bring-up then faults / never fetches; the fix is to
+   take the queue back from the MEC **while it still runs** - dequeue request first
+   (`CP_HQD_DEQUEUE_REQUEST`, wait for `CP_HQD_ACTIVE=0`), not just writing ACTIVE=0.
+   **This plausibly explains our exact symptom**: we boot from Linux, where amdgpu
+   left queues programmed on the very slot we reuse (ME1/pipe0/queue0), and the MEC
+   keeps that state. Our registers all look right and the MEC never fetches.
+3. **`cyan_skillfish2_mec2.bin` is missing from our `fw/` tree.** It ships in
+   linux-firmware; our stage sends 8 `LOAD_IP_FW` where the kernel sends 10.
+
+### New items, ahead of the old queue
+
+- [ ] A. Read `D-Ogi/amdgpu-wddm` M44/M58 in full (it is cloned or fetchable) and write
+      down the exact dequeue sequence it uses, with the register writes in order.
+- [ ] B. Implement `amd_hqd_dequeue` (CP_HQD_DEQUEUE_REQUEST=1, poll
+      CP_HQD_ACTIVE[0]==0 with a bound) and call it before `amd_hqd_load`, gated by a
+      new `\LLMDEQUEUE` flag. Host-test it (ordering + timeout behaviour).
+- [ ] C. Move our queue off the slot amdgpu used: investigate whether ME1/pipe0/queue1
+      (or another pipe) is free, and add a `\LLMSLOT` selection so a cycle can try it
+      without a rebuild.
+- [ ] D. Stage `cyan_skillfish2_mec2.bin` alongside the other blobs and send the two
+      missing `LOAD_IP_FW` frames (CP_MEC2 + MEC2_JT), matching kernel order.
+- [ ] E. Record all of the above in the plan's candidate list, with the research
+      citations, so the next cycle's decision tree reflects it.
+
+NOTE: A-D are code/host work only. B/D must NOT be deployed or booted during the
+unattended shift.
