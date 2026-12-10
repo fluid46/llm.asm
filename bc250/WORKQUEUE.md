@@ -207,3 +207,13 @@ on the packet queue we are trying to wake. Recorded in
 
 NOTE: A-C are host-tested code only. Nothing was deployed or booted during this
 shift; the board was not touched.
+
+## ~06:10Z: new item from the hqd-load diff
+
+- [ ] J. Implement `\LLMWPTRSYNC`: reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's
+      current `CP_HQD_PQ_RPTR` the way `kgd_hqd_load` does (read RPTR back under the
+      selection, compute the guessed wptr with the QUEUE_SIZE modulus, write it). We
+      currently write WPTR=0 from the MQD unconditionally, which on a queue a previous
+      Linux session left at a non-zero RPTR describes an EMPTY ring - exactly what
+      "never fetches" looks like. Host-test the arithmetic for wrap and non-wrap cases.
+      Same failure family as `\LLMDEQUEUE`; same cycle. See reference/hqd-load-diff.md.
