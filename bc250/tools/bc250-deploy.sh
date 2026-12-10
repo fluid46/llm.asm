@@ -27,6 +27,19 @@ BUILD=$(cd "$(dirname "$BUILD")" && pwd)/$(basename "$BUILD")
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# --- recovery gate ----------------------------------------------------------
+# No GPU image goes onto a board that cannot get itself back. The check is
+# mechanical on purpose: the one time it mattered, the recovery story was a
+# watchdog nobody had seen fire plus a fallback that depended on the payload
+# rewriting an EFI variable before it touched the GPU. See bc250-preflight.sh.
+# NO_RECOVERY_CHECK=1 is for a rescue where the board is already unreachable;
+# it has to be typed out, so it cannot happen by habit.
+if [ "${NO_RECOVERY_CHECK:-0}" != 1 ]; then
+    PREFLIGHT=$(dirname "$0")/bc250-preflight.sh
+    [ -x "$PREFLIGHT" ] || fail "no $PREFLIGHT - refusing to deploy without a recovery check"
+    "$PREFLIGHT" || fail "recovery preflight failed - refusing to deploy (NO_RECOVERY_CHECK=1 to override)"
+fi
+
 # --- targets named by the boot configuration -------------------------------
 targets=$(awk '
     /^\/LLM-ASM/ { ours=1; next }

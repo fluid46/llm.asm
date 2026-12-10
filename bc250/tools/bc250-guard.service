@@ -1,0 +1,14 @@
+[Unit]
+Description=BC-250 experiment guard (boot default and one-shot invariant)
+Documentation=file:///root/bc250-tools/bc250-guard.sh
+After=local-fs.target
+ConditionPathExists=/root/bc250-tools/bc250-guard.sh
+
+[Service]
+Type=oneshot
+ExecStart=/root/bc250-tools/bc250-guard.sh
+# The guard must never be the reason a boot fails.
+SuccessExitStatus=0 1 2 3
+
+[Install]
+WantedBy=multi-user.target

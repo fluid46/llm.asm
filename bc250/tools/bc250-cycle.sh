@@ -13,6 +13,10 @@
 #   bc250-cycle.sh arm-reboot ENTRY arm, then reboot
 #   bc250-cycle.sh status           what Limine/our image last did
 #   bc250-cycle.sh fix-default [ID] pin Linux as default by BLI id (see below)
+#   bc250-cycle.sh safe-default on  make the amdgpu-free entry the DEFAULT (run this
+#                                   before any GPU deploy: recovery must not depend
+#                                   on the image doing anything)
+#   bc250-cycle.sh safe-default off restore the normal Linux default
 #   bc250-cycle.sh remember-linux   point Limine back at Linux (before any reboot)
 #   bc250-cycle.sh reboot          remember-linux, then reboot
 #
@@ -252,6 +256,53 @@ cmd_fix_default() {
     echo "remember_last_entry: $(grep -m1 '^remember_last_entry' "$CONF" || echo 'unset')"
 }
 
+# Make the safe amdgpu-free entry the DEFAULT, so recovery no longer depends on
+# anything the GPU image does.
+#
+# The old arrangement had remember_last_entry: yes, and relied on the image
+# rewriting Limine's remembered entry to Linux *before* its first GPU access. If
+# the image dies before that write - a fault in early init, a failing EFI
+# variable write, a full NVRAM - the remembered entry stays LLM-ASM-BC250, the
+# next boot runs the image again, and a deterministic early fault loops forever
+# until someone picks an entry by hand. That is a power cycle, i.e. exactly what
+# this is meant to prevent.
+#
+# With remember_last_entry: no and LoaderEntryDefault pointing at the
+# amdgpu-free entry, the fallback is a property of the bootloader config, not of
+# the payload: whatever happens to the SoC, the next boot lands on Linux without
+# amdgpu. Experiments are armed only through LoaderEntryOneShot, which Limine
+# erases as it consumes.
+cmd_safe_default() {
+    need_root
+    case "${1:-on}" in
+    on)
+        [ -f "$CONF.bc250-safe.bak" ] || cp "$CONF" "$CONF.bc250-safe.bak"
+        if grep -q '^remember_last_entry' "$CONF"; then
+            sed -i 's/^remember_last_entry:.*/remember_last_entry: no/' "$CONF"
+        else
+            printf 'remember_last_entry: no\n' >> "$CONF"
+        fi
+        sed -i '/^default_entry:/d' "$CONF"
+        efivar_set LoaderEntryDefault "$ENTRY_NOAMD"
+        efivar_set LoaderEntryOneShot ""
+        echo "remember_last_entry: $(grep -m1 '^remember_last_entry' "$CONF")"
+        echo "LoaderEntryDefault = $(efivar_get LoaderEntryDefault)"
+        echo "one-shot           = $(efivar_get LoaderEntryOneShot || true)"
+        ;;
+    off)
+        if grep -q '^remember_last_entry' "$CONF"; then
+            sed -i 's/^remember_last_entry:.*/remember_last_entry: yes/' "$CONF"
+        else
+            printf 'remember_last_entry: yes\n' >> "$CONF"
+        fi
+        efivar_set LoaderEntryDefault "$LINUX_ENTRY_PATH"
+        echo "remember_last_entry: $(grep -m1 '^remember_last_entry' "$CONF")"
+        echo "LoaderEntryDefault = $(efivar_get LoaderEntryDefault)"
+        ;;
+    *) echo "usage: safe-default [on|off]" >&2; exit 2 ;;
+    esac
+}
+
 cmd_status() {
     need_root
     echo "one-shot request : $(efivar_get LoaderEntryOneShot || true)"
@@ -277,6 +328,7 @@ arm-reboot) shift; cmd_arm "$@"; cmd_remember_linux "$LINUX_SAFE_PATH"; sync; sy
 reboot)     shift; cmd_remember_linux; sync; systemctl reboot ;;
 remember-linux) shift; cmd_remember_linux ;;
 fix-default) shift; cmd_fix_default "$@" ;;
+safe-default) shift; cmd_safe_default "$@" ;;
 status)     shift; cmd_status "$@" ;;
 *)
     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
