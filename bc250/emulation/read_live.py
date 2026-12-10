@@ -25,14 +25,49 @@ import sys
 
 ASIC = "cyan_skillfish.gfx1013"
 
-# Registers outside the HQD window that the bring-up also touches.
+# Registers outside the HQD window that the bring-up also touches, grouped by
+# block so a missing group is obvious in the snapshot.
 EXTRA = [
+    # CP: enable/halt, context, and the wake path for a MEC queue
     "CP_STAT", "CP_ME_CNTL", "CP_MEC_CNTL", "CP_MAX_CONTEXT", "CP_DEVICE_ID",
+    "CP_PQ_WPTR_POLL_CNTL", "CP_PQ_WPTR_POLL_CNTL1", "CP_PQ_STATUS",
+    "CP_MEC_DOORBELL_RANGE_LOWER", "CP_MEC_DOORBELL_RANGE_UPPER",
+    # GPUVM
     "GCVM_CONTEXT0_CNTL", "GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_LO32",
-    "GCVM_INVALIDATE_ENG0_REQ", "GCVM_INVALIDATE_ENG0_ACK",
-    "RLC_CNTL", "RLC_GPM_STAT", "RLC_RLCS_BOOTLOAD_STATUS", "RLC_SPM_MC_CNTL",
-    "GRBM_CNTL", "SH_MEM_CONFIG", "SH_MEM_BASES",
+    "GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_HI32",
+    "GCVM_CONTEXT0_PAGE_TABLE_START_ADDR_LO32",
+    "GCVM_CONTEXT0_PAGE_TABLE_END_ADDR_LO32",
+    "GCVM_INVALIDATE_ENG0_SEM", "GCVM_INVALIDATE_ENG0_REQ",
+    "GCVM_INVALIDATE_ENG0_ACK",
+    "GCVM_L2_PROTECTION_FAULT_CNTL", "GCVM_L2_PROTECTION_FAULT_STATUS",
+    # RLC
+    "RLC_CNTL", "RLC_GPM_STAT", "RLC_PG_CNTL", "RLC_CGCG_CGLS_CTRL",
+    "RLC_SPM_MC_CNTL", "RLC_RLCS_BOOTLOAD_STATUS",
+    "RLC_CSIB_ADDR_LO", "RLC_CSIB_ADDR_HI", "RLC_CSIB_LENGTH",
+    "RLC_GPM_UCODE_ADDR", "RLC_GPM_UCODE_DATA",
+    # GRBM + shader memory model
+    "GRBM_CNTL", "GRBM_STATUS", "GRBM_STATUS2", "GRBM_GFX_INDEX",
+    "SH_MEM_CONFIG", "SH_MEM_BASES",
+    # CU/WGP masks
+    "CC_GC_SHADER_ARRAY_CONFIG", "CC_GC_SHADER_ARRAY_CONFIG_GEN0",
+    "GC_USER_SHADER_ARRAY_CONFIG", "SPI_PG_ENABLE_STATIC_WGP_MASK",
+    "RLC_PG_ALWAYS_ON_WGP_MASK", "GB_ADDR_CONFIG",
+    # THM
+    "THM_TCON_CUR_TMP",
 ]
+
+# PSP (MP0) mailbox. Read last, and never written: on this board the ring
+# registers hold whatever the last PSP transaction left, and a stray write here
+# would confuse the sOS.
+PSP = [
+    "MP0_SMN_C2PMSG_35", "MP0_SMN_C2PMSG_36", "MP0_SMN_C2PMSG_64",
+    "MP0_SMN_C2PMSG_67", "MP0_SMN_C2PMSG_69", "MP0_SMN_C2PMSG_70",
+    "MP0_SMN_C2PMSG_71", "MP0_SMN_C2PMSG_81",
+]
+
+# The shader-memory registers are per-VMID, so the ones above are vmid 0 and these
+# repeat them at vmid 1 (amdgpu programs vmid 0 and every KFD vmid differently).
+SHADER_VMID1 = ["SH_MEM_CONFIG", "SH_MEM_BASES"]
 
 # The 56-dword HQD window, CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI.
 # 0x1fb9 is reserved and has no register name.
@@ -95,6 +130,14 @@ def main():
         v = umr_read(name, sel)
         print("%s\t%s" % (name, "NA" if v is None else "%#010x" % v))
     for name in EXTRA:
+        v = umr_read(name)
+        print("%s\t%s" % (name, "NA" if v is None else "%#010x" % v))
+    for name in SHADER_VMID1:
+        # GRBM_GFX_CNTL selects the VMID; -sb <me> <pipe> <queue> <vmid> does that
+        # selection through the same register, so reuse it with vmid 1.
+        v = umr_read(name, (sel[0], sel[1], sel[2], 1))
+        print("%s[vmid1]\t%s" % (name, "NA" if v is None else "%#010x" % v))
+    for name in PSP:
         v = umr_read(name)
         print("%s\t%s" % (name, "NA" if v is None else "%#010x" % v))
     return 0

@@ -1,0 +1,19 @@
+# Registers the driver touches that have NO live value yet.
+#   <register> \t <why it matters> \t <umr command>
+# Read-only: every one of these is a plain umr read on the working GPU.
+# `python3 report.py` prints this list; delete a line once the value is in a
+# committed snapshot (the 2026-12-08 postinit capture or a new read_live.py run).
+MP0_SMN_C2PMSG_81	the sOS sign-of-life on the *working* GPU (cold value exists)	umr -r cyan_skillfish.gfx1013.MP0_SMN_C2PMSG_81
+MP0_SMN_C2PMSG_67	GPCOM ring write pointer, i.e. how far the kernel's ring got	umr -r cyan_skillfish.gfx1013.MP0_SMN_C2PMSG_67
+MP0_SMN_C2PMSG_35	bootloader handshake register (expect 0xffffffff once the sOS owns the PSP)	umr -r cyan_skillfish.gfx1013.MP0_SMN_C2PMSG_35
+MP0_SMN_C2PMSG_36	as above	umr -r cyan_skillfish.gfx1013.MP0_SMN_C2PMSG_36
+CP_PQ_WPTR_POLL_CNTL	does the working queue arm the CP wptr poller? decides the doorbell-free submit path	umr -r cyan_skillfish.gfx1013.CP_PQ_WPTR_POLL_CNTL
+CP_PQ_WPTR_POLL_CNTL1	queue mask of the poller (written by kgd_hqd_load for user queues)	umr -r cyan_skillfish.gfx1013.CP_PQ_WPTR_POLL_CNTL1
+CP_PQ_STATUS	DOORBELL_ENABLE bit; KIQ sets it when the ring uses a doorbell	umr -r cyan_skillfish.gfx1013.CP_PQ_STATUS
+CP_MEC_DOORBELL_RANGE_LOWER	which doorbell indices belong to the MEC (bytes)	umr -r cyan_skillfish.gfx1013.CP_MEC_DOORBELL_RANGE_LOWER
+CP_MEC_DOORBELL_RANGE_UPPER	as above	umr -r cyan_skillfish.gfx1013.CP_MEC_DOORBELL_RANGE_UPPER
+GCVM_CONTEXT0_PAGE_TABLE_START_ADDR_LO32	GART aperture start: bounds what the GPU can see without our page tables	umr -r cyan_skillfish.gfx1013.GCVM_CONTEXT0_PAGE_TABLE_START_ADDR_LO32
+GCVM_CONTEXT0_PAGE_TABLE_END_ADDR_LO32	as above	umr -r cyan_skillfish.gfx1013.GCVM_CONTEXT0_PAGE_TABLE_END_ADDR_LO32
+GCVM_INVALIDATE_ENG0_SEM	confirm the semaphore is unused for GFXHUB invalidates	umr -r cyan_skillfish.gfx1013.GCVM_INVALIDATE_ENG0_SEM
+GCVM_L2_PROTECTION_FAULT_STATUS	if the working GPU ever faults, this is the decode reference	umr -r cyan_skillfish.gfx1013.GCVM_L2_PROTECTION_FAULT_STATUS
+CP_HQD_PQ_CONTROL (AQL)	every AQL-only field is (S) only: the live queue is PM4. Needs a real KFD AQL queue	umr -uq kfd   # after a RADV compute dispatch
