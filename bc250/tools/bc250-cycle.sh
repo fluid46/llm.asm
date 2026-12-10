@@ -282,6 +282,17 @@ cmd_safe_default() {
     need_root
     case "${1:-on}" in
     on)
+        # The target must exist. Pointing LoaderEntryDefault at a missing entry
+        # can fall through to the first entry in the file - which is the image -
+        # so the safety mechanism would cause the very loop it prevents. If the
+        # cycle entries are absent (fresh install, regenerated limine.conf),
+        # generate them first: setup is idempotent and backs the config up.
+        if ! grep -q "^/$ENTRY_NOAMD\$" "$CONF" 2>/dev/null; then
+            echo "entry /$ENTRY_NOAMD missing - generating the cycle entries first"
+            cmd_setup
+        fi
+        grep -q "^/$ENTRY_NOAMD\$" "$CONF" \
+            || { echo "refusing: /$ENTRY_NOAMD still missing from $CONF" >&2; exit 1; }
         [ -f "$CONF.bc250-safe.bak" ] || cp "$CONF" "$CONF.bc250-safe.bak"
         if grep -q '^remember_last_entry' "$CONF"; then
             sed -i 's/^remember_last_entry:.*/remember_last_entry: no/' "$CONF"

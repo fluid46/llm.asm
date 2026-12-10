@@ -158,7 +158,10 @@ cycle possible without reflashing.
 | `\LLMPOLLER` | set `CP_PQ_WPTR_POLL_CNTL.EN` | amdgpu never sets this bit — an experiment |
 | `\LLMDOORBELL` | submit through BAR2 (the supported path) | `set_wptr_compute` requires it |
 | `\LLMTCO` | arm the watchdog 60 s, record its registers, disarm | verifies our own arming, zero risk |
-| `\LLMSTOP10/11/12` | stop after CP enable / GPUVM attach / AQL load | bisect, one stage per cycle |
+| `\LLMDIAG` | diagnostic-only cycle: stop after the register dumps | bisect, no ucode load |
+| `\LLMSTOP10` | stop after CP enable | bisect, one stage per cycle |
+| `\LLMSTOP11` | stop after the GPUVM attach | as above |
+| `\LLMSTOP12` | stop after the AQL queue load | as above |
 
 ## Open hardware questions
 

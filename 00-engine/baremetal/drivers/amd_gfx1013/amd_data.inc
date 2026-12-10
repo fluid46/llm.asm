@@ -66,7 +66,6 @@ amd_fail_name:
 ; \LLMDIAG / \LLMPSP: per-cycle mode switches read from the ESP.
 amd_diag_name:      dw __utf16__(`LLMDIAG`),0
 amd_psp_flag_name:  dw __utf16__(`LLMPSP`),0
-amd_psp_fw_flag_name: dw __utf16__(`LLMPSPFW`),0
 ; Bisect switches: present in the ESP root => stop the bring-up after that stage
 ; and report 0xf06a/0x6b/0x6c instead of pushing into the next risky step.
 amd_m2_flag_name:   dw __utf16__(`LLMM2`),0
@@ -115,6 +114,11 @@ amd_regdump_tab:
     dd 0x0320c, 0x03211, 0x03213, 0x03218, 0x0321a, 0x0323f, 0x03240
     dd 0x0322e, 0x03230                                            ; CP_HQD_VMID, PQ_BASE, PQ_RPTR, PQ_DOORBELL_CONTROL, PQ_CONTROL, PQ_WPTR_LO/HI, EOP_BASE, EOP_CONTROL
     dd 0x03083, 0x030b8                                            ; CP_PQ_WPTR_POLL_CNTL (EN/POLL_ACTIVE), CP_PQ_STATUS (DOORBELL_*)
+    ; Why did the queue fail? The CP's own verdict, which we had never read:
+    ; CP_HQD_ERROR (0x1fdc) reports invalid MQD / doorbell range / VMID faults,
+    ; DEQUEUE_REQUEST (0x1fc1) shows a dequeue stuck, and EOP_RPTR (0x1fd1) shows
+    ; whether the INIT_FETCHER strobe took. Offsets are GC-base-relative + 0x1260.
+    dd 0x0323c, 0x02fc1, 0x03231                          ; CP_HQD_ERROR, DEQUEUE_REQUEST, EOP_RPTR
 amd_regdump_tab_end:
 amd_regdump_n:      dd (amd_regdump_tab_end - amd_regdump_tab) / 4
 amd_regdump_name:   dw __utf16__(`\LLMR0.DAT`),0

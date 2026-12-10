@@ -333,6 +333,18 @@ api amd_m2_run
     mov rsi, [amd_m2_result]
     mov edi, 0x8F9
     call amd_boot_marker_val
+    ; The CP writes the read pointer into OUR memory at rptr_report, so that page
+    ; is the only CP-authored evidence obtainable without another engine. If it is
+    ; 0 too, the CP never touched the ring; if it moved while CP_HQD_PQ_RPTR reads
+    ; 0, the queue is working and the register read is what lies.
+    ; amd_aql_wptr_poll holds rptr_report + 4 (the poller's wptr word).
+    mov rax, [amd_aql_wptr_poll]
+    test rax, rax
+    jz .no_rptr
+    mov esi, [rax-4]
+    mov edi, 0x8FB
+    call amd_boot_marker_val
+.no_rptr:
     pop rdi
     ; Marker before the dump: reading CP_HQD_* with ME1 selected hangs the bus
     ; when the MEC has no microcode, so if the board wedges here the last marker
