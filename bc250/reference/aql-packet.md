@@ -106,3 +106,23 @@ make amd-tests TARGET=amd-gfx1013 (builds + runs the PSP sim) # PASS
 ```
 
 No board access, no reboot, no GPU writes.
+
+
+## Does this explain the M2 failure? No.
+
+Recorded deliberately, so nobody later mistakes these fixes for the cause of
+`CP_HQD_PQ_RPTR` staying at 0:
+
+- `setup` was 3 (dimensions = 3) where a 1-D dispatch wants 1. With `grid_y` =
+  `grid_z` = 1, a 3-D packet still describes the same dispatch, so this is a
+  correctness fix, not a behavioural one.
+- `reserved0` was left unwritten and relied on a zeroed ring. It *was* zero in
+  practice, so again correctness rather than behaviour.
+
+Neither can prevent the MEC from fetching, because fetching never happened - the
+packet was never read. They would have mattered on the *next* step (a queue that
+fetches but completes nothing), which is exactly the failure mode we would otherwise
+have had to debug later with far less information.
+
+So the MEC-retains-fetch-state theory (`\LLMDEQUEUE`, `\LLMSLOT`) plus
+`\LLMQOS` remain the only explanation consistent with every measurement.
