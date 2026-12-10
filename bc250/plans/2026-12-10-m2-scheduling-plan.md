@@ -39,7 +39,10 @@ blocks the gate, then cycles with a decision tree.
 
 Each is a way a queue that is *described* fails to be *scheduled*.
 
-1. **`RLC_CP_SCHEDULERS` is never written.** **[V]** `gfx_v10_0_kiq_setting()`
+1. **`RLC_CP_SCHEDULERS` is never written.** **[V] measured on the working GPU:
+   `0x5850c0c8`** — enable(bit 7) | me=2 | pipe=1 | queue=0, exactly the encoding
+   `kiq_setting()` writes. Not zero, and never touched by us. Promoted to the top
+   candidate. **[V]** `gfx_v10_0_kiq_setting()`
    writes it: `(me<<5)|(pipe<<3)|queue`, with `|0x80` to enable, "tell RLC which is
    KIQ queue". We have never touched this register. Whether a non-KIQ queue needs
    its own slot is the question. **Cost: source reading, then one cycle.**

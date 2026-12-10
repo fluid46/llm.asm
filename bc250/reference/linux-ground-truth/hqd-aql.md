@@ -211,3 +211,35 @@ the packet that is actually there.
 5. `CP_HQD_EOP_RPTR.RPTR` / `CP_HQD_EOP_EVENTS` — the completion signal is an EOP
    write; a moved RPTR with no EOP event means the EOP ring address is wrong.
 6. `GRBM_STATUS.CP_BUSY`, `CP_STAT` — nonzero means the CP is stuck, not idle.
+
+## Live MEC scheduler state, read on the working GPU (2026-12-10)
+
+Captured while a normal Linux/amdgpu boot was up, `umr` against the KIQ queue and
+the CP globals:
+
+| register | value | note |
+|---|---|---|
+| `RLC_CP_SCHEDULERS` | **`0x5850c0c8`** | low byte `0xc8` = enable(bit 7) \| me=2 \| pipe=1 \| queue=0, i.e. exactly the encoding `gfx_v10_0_kiq_setting()` writes. **Not zero, and we have never written this register.** |
+| `CP_PQ_STATUS` | `0x00000002` | `DOORBELL_ENABLE` only; `DOORBELL_UPDATED`/`_EN` both 0 — which is why our earlier "the CP saw no doorbell" reading was meaningless |
+| `CP_MEC_DOORBELL_RANGE_UPPER` | `0x00000450` | matches what our doorbell path now writes |
+| `CP_HQD_PQ_CONTROL` (KIQ) | `0xf030890a` | PM4 kernel ring: `KMD_QUEUE`/`PRIV_STATE`/`TORD`/`TUNNEL`, `RPTR_BLOCK_SIZE=9` |
+| `CP_HQD_PQ_DOORBELL_CONTROL` | `0xe0000018` | `DOORBELL_EN` \| offset field 6 (= byte 24, slot 3) |
+| `CP_HQD_PERSISTENT_STATE` | `0x0be05301` | every QoS switch bit plus `PRELOAD_REQ`/`PRELOAD_SIZE` |
+| `CP_HQD_IB_CONTROL` | `0x00300000` | `3 << 20`, as we write |
+| `CP_HQD_EOP_CONTROL` | `0x00000008` | EOP size field 8, as we compute |
+| `CP_HQD_VMID` | `0` | matches |
+
+**What this adds to the M2 hunt.** `RLC_CP_SCHEDULERS` is the one register in this
+list that neither our bring-up nor any previous dump has ever touched, and it is
+non-zero on a working system with a queue actively being scheduled. It encodes
+ME/pipe/queue and an enable bit — a plausible reason a queue that is correctly
+*described* is never *scheduled*. Next cycle should write it, in the
+`kiq_setting()` form, for our queue's ME/pipe/queue.
+
+Caveat: `kiq_setting` is called only for the KIQ, and a KQC does not write it. So
+this is a candidate, not a conclusion — worth exactly one cycle, and the same cycle
+should read the register back to confirm the write lands.
+
+**Also note:** `/tmp` does not survive a reboot on this board, so a probe binary
+shipped there is gone after the boot it was meant to run on. Ship it to `/root`
+instead.
