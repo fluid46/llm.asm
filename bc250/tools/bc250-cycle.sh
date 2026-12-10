@@ -221,6 +221,8 @@ marker_name() {
     33555) echo "8313 after last ucode dword";;
     33556) echo "8314 after version write";;
     235) echo "e9 bring-up returned";;
+    3595) echo "e0b tco: WDT_CONTROL read back after our arming (payload)";;
+    3596) echo "e0c tco: WDT_COUNT read back after our arming (payload)";;
     2129) echo "851 bootload probe: complete";;
     2130) echo "852 bootload probe: not complete (diagnostic only)";;
     61440|61441|61442|61443|61444|61445|61446|61447|61448|61449|61450|61451|61452|61453)

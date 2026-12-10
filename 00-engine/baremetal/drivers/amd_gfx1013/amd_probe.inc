@@ -897,6 +897,38 @@ api amd_early_init
     mov dword [amd_bringup_ctx+BC_STOP_AFTER], 12
 .stops_done:
     mov dword [amd_bringup_ctx+BC_MAX_CONTEXTS], 8
+
+    ; ---- optional: verify OUR TCO arming without touching the GPU ----
+    ; \LLMTCO only. Arm the watchdog for 60 s, read both TCO registers back,
+    ; record them, disarm. No spin, so this cannot wedge the board, and no GPU
+    ; access, so it cannot be the thing that wedges it either.
+    ;
+    ; The Linux-side test (bc250-tco-test.sh) proves the FCH timer actually
+    ; resets the SoC. It cannot prove that *our* enable sequence - PM index
+    ; 0x48/0x4C plus the WDT_CONTROL/COUNT writes - is the one that arms it.
+    ; This does, at zero risk, which is the only kind of evidence worth having on
+    ; a board with no power cycles left.
+    lea rdi, [amd_tco_flag_name]
+    call amd_file_exists
+    test eax, eax
+    jz .notco
+    mov edi, 60
+    call amd_watchdog_arm
+    mov rdx, AMD_TCO_BASE
+    mov esi, [rdx]                   ; WDT_CONTROL after arming
+    mov edi, 0xE0B
+    call amd_boot_marker_val
+    mov rdx, AMD_TCO_BASE
+    mov esi, [rdx+4]                 ; WDT_COUNT after arming
+    mov edi, 0xE0C
+    call amd_boot_marker_val
+    xor edi, edi
+    call amd_watchdog_arm
+    mov dword [amd_early_done], 1
+    mov eax, 1
+    jmp .out
+.notco:
+
     mov edi, 0xE8
     call amd_boot_marker
     mov edi, 90
