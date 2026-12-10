@@ -64,7 +64,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [x] 7. Add the newly measured live values to `bc250/emulation/report.py` EXPECT
       (IB_CONTROL=0x00300000, EOP_CONTROL=8, PERSISTENT_STATE, DOORBELL offset 6)
       so future captures are checked against them automatically.
-- [ ] 8. Read the KFD user-queue path once more and write down **exactly** what a
+- [x] 8. Read the KFD user-queue path once more and write down **exactly** what a
       user AQL queue does that a kernel queue does not (map_queues, doorbell
       allocation, VMID, HWS vs direct). Produce a two-column table. This is the
       crux of "described but not scheduled".
