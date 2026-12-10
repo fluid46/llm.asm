@@ -1712,36 +1712,72 @@ test_dispatch:
     lea rax, [aql_ring]
     mov [amd_aql_ring_base], rax
     mov dword [amd_aql_wptr], 0
+    ; canary past the packet boundary: amd_kernel_dispatch may not write beyond 64 bytes
+    mov byte [aql_ring + AMD_AQL_PACKET_SIZE], 0xaa
     lea rdi, [fake_bar0]
     call amd_mmio_init
     mov rdi, 0x0000000012340000      ; kernel object
     mov rsi, 0x00000000abcd0000      ; kernarg
     mov rdx, 0x00000000beef0000      ; completion
-    mov ecx, 7                       ; grid_x
-    mov r8d, 64                      ; wg_x
+    mov ecx, 256                     ; grid_x = 256 TOTAL work-items (= 4 workgroups of 64)
+    mov r8d, 64                      ; wg_x = 64 work-items per work-group
     call amd_kernel_dispatch
     test eax, eax
     jz .fail
-    ; wptr advanced by one packet
+    ; wptr advanced by one packet (16 dwords)
     cmp dword [amd_aql_wptr], 16
     jne .fail
-    ; packet header = kernel dispatch (2) | barrier (1<<8)
     lea rbx, [aql_ring]
+    ; packet header = kernel dispatch type 2 (bits[7:0]) | barrier (bit 8) => 0x0102
     movzx eax, word [rbx+0]
     cmp eax, 0x0102
     jne .fail
-    ; kernel object / kernarg / completion fields
-    cmp dword [rbx+32], 0x12340000
+    ; setup = 1 dimension (1-D dispatch), not 3
+    movzx eax, word [rbx+AMD_AQL_SETUP]
+    cmp eax, 1
     jne .fail
-    cmp dword [rbx+40], 0xabcd0000
-    jne .fail
-    cmp dword [rbx+56], 0xbeef0000
-    jne .fail
-    ; workgroup + grid
-    movzx eax, word [rbx+4]
+    ; workgroup sizes are sizes in work-items, not size-1
+    movzx eax, word [rbx+AMD_AQL_WG_X]
     cmp eax, 64
     jne .fail
-    cmp dword [rbx+12], 7
+    movzx eax, word [rbx+AMD_AQL_WG_Y]
+    cmp eax, 1
+    jne .fail
+    movzx eax, word [rbx+AMD_AQL_WG_Z]
+    cmp eax, 1
+    jne .fail
+    ; reserved0 must be 0
+    movzx eax, word [rbx+AMD_AQL_RESERVED0]
+    test eax, eax
+    jnz .fail
+    ; grid_size is TOTAL work-items: 256, not 256/64 = 4 workgroups
+    cmp dword [rbx+AMD_AQL_GRID_X], 256
+    jne .fail
+    cmp dword [rbx+AMD_AQL_GRID_Y], 1
+    jne .fail
+    cmp dword [rbx+AMD_AQL_GRID_Z], 1
+    jne .fail
+    cmp dword [rbx+AMD_AQL_PRIVATE_SIZE], 0
+    jne .fail
+    cmp dword [rbx+AMD_AQL_GROUP_SIZE], 0
+    jne .fail
+    ; kernel object / kernarg / completion (u64: low then high)
+    cmp dword [rbx+AMD_AQL_KERNEL_OBJ], 0x12340000
+    jne .fail
+    cmp dword [rbx+AMD_AQL_KERNEL_OBJ+4], 0
+    jne .fail
+    cmp dword [rbx+AMD_AQL_KERNARG], 0xabcd0000
+    jne .fail
+    cmp dword [rbx+AMD_AQL_KERNARG+4], 0
+    jne .fail
+    cmp qword [rbx+AMD_AQL_RESERVED2], 0
+    jne .fail
+    cmp dword [rbx+AMD_AQL_COMPLETION], 0xbeef0000
+    jne .fail
+    cmp dword [rbx+AMD_AQL_COMPLETION+4], 0
+    jne .fail
+    ; nothing written past the 64-byte packet
+    cmp byte [aql_ring + AMD_AQL_PACKET_SIZE], 0xaa
     jne .fail
     ret
 .fail:

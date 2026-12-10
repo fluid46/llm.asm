@@ -51,7 +51,10 @@ extern amd_gpuvm_init
 
 ; --- HSA AQL kernel-dispatch packet (64 bytes) ---
 %define AMD_AQL_HEADER          0     ; u16: type(2=kernel dispatch) | barrier<<8
-%define AMD_AQL_SETUP           2     ; u16: 1=kernarg, 2=completion signal, 3=both
+%define AMD_AQL_SETUP           2     ; u16: bits[1:0] = number of dimensions (1, 2, or 3);
+                                        ; bits[2:15] reserved, must be 0
+                                        ; (hsa_kernel_dispatch_packet_setup_t, HSA SysArch 2.9.6)
+%define AMD_AQL_RESERVED0       10    ; u16: reserved, must be 0
 %define AMD_AQL_WG_X            4     ; u16
 %define AMD_AQL_WG_Y            6     ; u16
 %define AMD_AQL_WG_Z            8     ; u16
@@ -68,9 +71,6 @@ extern amd_gpuvm_init
 
 %define AMD_AQL_TYPE_KERNEL       2
 %define AMD_AQL_BARRIER_SHIFT     8
-%define AMD_AQL_SETUP_KERNARG     1
-%define AMD_AQL_SETUP_COMPLETION  2
-
 ; ----------------------------------------------------------------------------
 ; amd_aql_dispatch(rdi = pkt, rsi = kernel_obj_va, rdx = kernarg_va,
 ;                  ecx = grid_x, r8d = grid_y, r9d = wg_x, r10d = wg_y,
@@ -84,11 +84,12 @@ api amd_aql_dispatch
     ; header: kernel dispatch + barrier bit
     mov eax, AMD_AQL_TYPE_KERNEL | (1 << AMD_AQL_BARRIER_SHIFT)
     mov [rbx+AMD_AQL_HEADER], ax
-    mov ax, AMD_AQL_SETUP_KERNARG | AMD_AQL_SETUP_COMPLETION
+    mov ax, 1                       ; setup = 1 dimension (1-D dispatch); bits[2:15] reserved 0
     mov [rbx+AMD_AQL_SETUP], ax
     mov [rbx+AMD_AQL_WG_X], r9w
     mov [rbx+AMD_AQL_WG_Y], r10w
     mov word [rbx+AMD_AQL_WG_Z], 1
+    mov word [rbx+AMD_AQL_RESERVED0], 0   ; reserved, must be 0
     mov [rbx+AMD_AQL_GRID_X], ecx
     mov [rbx+AMD_AQL_GRID_Y], r8d
     mov dword [rbx+AMD_AQL_GRID_Z], 1

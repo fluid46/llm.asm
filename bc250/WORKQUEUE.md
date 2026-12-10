@@ -55,9 +55,12 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [x] 5. Compare `CP_HQD_PERSISTENT_STATE`: live `0x0be05301` vs ours. Decode both
       field by field from the mask header; list what we are missing and whether
       each missing bit plausibly gates fetching.
-- [~] 6. Audit the AQL packet we emit (delegated, in flight) against the AQL spec (64-byte header: kind=2,
+- [x] 6. Audit the AQL packet we emit (delegated, in flight) against the AQL spec (64-byte header: kind=2,
       dims, workgroup, grid, kernel_object, kernarg_address, completion_signal,
       packet header). Host-test the field placement against the spec layout.
+      FINDINGS: setup was 3 (claimed 3 dims; spec = dimension count, 1 for 1-D),
+      reserved0 at offset 10 never written (spec: must be 0). Both fixed in
+      amd_hal.asm; host test extended; reference doc bc250/reference/aql-packet.md.
 - [x] 7. Add the newly measured live values to `bc250/emulation/report.py` EXPECT
       (IB_CONTROL=0x00300000, EOP_CONTROL=8, PERSISTENT_STATE, DOORBELL offset 6)
       so future captures are checked against them automatically.
