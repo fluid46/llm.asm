@@ -33,10 +33,13 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 
 ## Queue (do in order; check off and commit as you go)
 
-- [ ] 1. Decode `RLC_CP_SCHEDULERS = 0x5850c0c8` completely from the header
+- [x] 1. Decode `RLC_CP_SCHEDULERS = 0x5850c0c8` completely from the header
       (`gc_10_1_0_sh_mask.h` field list) — not just my low-byte guess. Write down
       every field and value. Confirm the bit-7 "enable" claim against the source
       comment in `gfx_v10_0_kiq_setting`.
+- [x] 1b. DONE: four scheduler slots, one per byte, each `enable|me|pipe|queue`.
+      Live: slot0 = me2/pipe1/q0 enabled, slot1 = me2/pipe0/q0 enabled, slots 2-3
+      disabled. Recorded in reference/linux-ground-truth/hqd-aql.md.
 - [ ] 2. Decide what our driver should write, and for which ME/pipe/queue. Our
       queue is loaded at ME1/pipe0/queue0 (`amd_hqd_select 1 0 0 0`), while the
       working KIQ is me=2/pipe=1/queue=0. Determine whether we are even on the same

@@ -243,3 +243,37 @@ should read the register back to confirm the write lands.
 **Also note:** `/tmp` does not survive a reboot on this board, so a probe binary
 shipped there is gone after the boot it was meant to run on. Ship it to `/root`
 instead.
+
+### `RLC_CP_SCHEDULERS` decoded (workqueue item 1)
+
+`RLC_CP_SCHEDULERS` holds **four scheduler slots, one per byte**
+(`RLC_CP_SCHEDULERS__scheduler0..3`, shifts 0/8/16/24, masks 0x000000FF…
+0xFF000000). Each byte is a queue descriptor, which is why `kiq_setting` writes
+`(me << 5) | (pipe << 3) | queue` into one byte and ORs `0x80`:
+
+```
+bit 7    enable
+bits 6:5 me
+bits 4:3 pipe
+bits 2:0 queue
+```
+
+The live working value `0x5850c0c8` therefore means:
+
+| slot | raw | enable | me | pipe | queue |
+|---|---|---|---|---|---|
+| scheduler0 | `0xc8` | **1** | 2 | 1 | 0 |
+| scheduler1 | `0xc0` | **1** | 2 | 0 | 0 |
+| scheduler2 | `0x50` | 0 | 2 | 2 | 0 |
+| scheduler3 | `0x58` | 0 | 2 | 3 | 0 |
+
+Two slots are actively enabled, both on **me=2**. Note `ring->me = mec + 1` in
+`gfx_v10_0_compute_ring_init`, so me=2 is MEC1 in that numbering — while our
+`amd_hqd_select(1, 0, 0, 0)` programs MEID=1. The exact base of `umr --sbank`'s me
+argument is not yet pinned down (a queue *is* readable there, and reads return live
+values), so **do not conclude a slot mismatch from the numbering alone** — that is
+what the next cycle's read-back has to settle.
+
+What is solid: this register is the only one in the set that describes *which*
+queues the RLC will schedule, it is non-zero on a working system, and we never write
+it.
