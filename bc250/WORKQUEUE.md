@@ -307,3 +307,23 @@ constraint on how the image may be launched, and it is why the QEMU+OVMF idea mu
 validated by a real boot rather than assumed. See `reference/efi-image-relocations.md`.
 
 Board: up 29848 s, no further resets, preflight PASS.
+
+## ~13:20Z: ESP readiness check - two traps found
+
+Read-only check of what the board would actually boot:
+
+- **`\LLMPROBE` is present on the ESP.** The image would snapshot and exit before the
+  bring-up, so the next cycle would produce a probe dump and nothing else - a wasted power
+  cycle. It must be removed.
+- **The ESP image is stale**: `87049762…` (LLMPROBE build) vs the verified clean build
+  `1060b4df…`. Exactly the stale-binary trap `bc250-deploy.sh` exists to catch; the
+  deploy step must be run, not skipped.
+- `\LLMDEQUEUE` and `\LLMSLOT` are absent, as expected - they must be added for cycle 1.
+- `\LLMDOORBELL` and old `LLMR*.DAT` files also present; remove both so the new cycle's
+  dumps are unambiguous.
+
+All of this is now in `NEXT_CYCLE.md` as explicit steps rather than implicit expectations.
+Left the ESP untouched: the deploy script verifies hashes against the build, and doing it
+by hand is how the stale-copy trap happens.
+
+Board: up 32851 s, no further resets, preflight PASS.

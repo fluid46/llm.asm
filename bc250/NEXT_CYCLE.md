@@ -29,9 +29,23 @@ If `state` is not `active`, stop. Do not run a cycle on the assumption that it i
    `/root/bc250-tools/bc250-deploy.sh`, which refuses without a preflight PASS.
 2. **ESP flags for cycle 1:** `\LLMM2 \LLMPSP \LLMCPUCODE \LLMDEQUEUE \LLMSLOT`.
    Not `\LLMQOS`, not `\LLMDOORBELL`, not `\LLMPOLLER`.
+
+   **`\LLMPROBE` is on the ESP right now and MUST be removed.** It makes the image
+   snapshot and exit before the bring-up, so cycle 1 would produce a probe dump and
+   nothing else - a wasted power cycle. Also still present from earlier runs:
+   `\LLMDOORBELL` (remove) and the stale `LLMR*.DAT` files (harmless, but delete them so
+   the new cycle's dumps are unambiguous).
+
+   Verified at 13:20Z: ESP has `LLMM2 LLMPSP LLMCPUCODE LLMDOORBELL LLMPROBE` and is
+   **missing** `LLMDEQUEUE` and `LLMSLOT`, so the deploy step must add those two.
+
+3. **The image on the ESP is stale.** It is `87049762df713b32fba4f3f22446a2b0` (the
+   LLMPROBE build); the verified clean build is
+   `1060b4dfaf1aa319fcb55a67319b37ec`. Re-deploy from a fresh build - do not trust the
+   ESP copy.
    Rationale: `\LLMDEQUEUE` + `\LLMSLOT` both attack stale state left by the previous
    tenant (Linux's KFD queues), which is the best-supported theory and the cheapest test.
-3. **Read after the boot, before deciding:** `\LLMBOOT.DAT`, `\LLMFAIL.DAT`, `\LLMR0.DAT`.
+4. **Read after the boot, before deciding:** `\LLMBOOT.DAT`, `\LLMFAIL.DAT`, `\LLMR0.DAT`.
 
 ## What to look for (this image finally has the right instruments)
 
