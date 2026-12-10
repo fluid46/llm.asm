@@ -210,7 +210,7 @@ shift; the board was not touched.
 
 ## ~06:10Z: new item from the hqd-load diff
 
-- [~] J. Implement `\LLMWPTRSYNC` (implemented; **host test still to finish** - see below): reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's
+- [x] J. Implement `\LLMWPTRSYNC`: reconcile `CP_HQD_PQ_WPTR_LO/HI` with the queue's
       current `CP_HQD_PQ_RPTR` the way `kgd_hqd_load` does (read RPTR back under the
       selection, compute the guessed wptr with the QUEUE_SIZE modulus, write it). We
       currently write WPTR=0 from the MQD unconditionally, which on a queue a previous
@@ -218,7 +218,17 @@ shift; the board was not touched.
       "never fetches" looks like. Host-test the arithmetic for wrap and non-wrap cases.
       Same failure family as `\LLMDEQUEUE`; same cycle. See reference/hqd-load-diff.md.
 
-### Item J status at end of this run
+### Item J: DONE (and the bug was in the right place)
+
+The failing test was correct to fail. `CP_HQD_PQ_RPTR` is **inside** the 56-register
+block (`0x1fb3 - 0x1fa9` = index 10), so `amd_hqd_load`'s block copy overwrote the live
+read pointer with the MQD's zero *before* the reconcile read it - the fix would have
+done nothing on hardware, silently, and the host test caught exactly that. The live
+RPTR is now captured before the copy (`amd_hqd_live_rptr`), and the test asserts
+`WPTR = 0x700` for a planted `RPTR = 0x300` with `queue_size = 1024`, plus that the
+flag-off path leaves `WPTR = 0`.
+
+Original notes, kept for the record:
 
 Implementation is in `amd_vm.asm` behind `\LLMWPTRSYNC`: reads `CP_HQD_PQ_RPTR` under
 the queue selection, computes `queue_size = 2 << QUEUE_SIZE`, applies kfd's

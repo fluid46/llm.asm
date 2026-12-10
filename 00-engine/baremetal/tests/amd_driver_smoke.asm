@@ -2286,6 +2286,40 @@ test_doorbell:
     cmp ecx, 16
     jne .fail
 
+    ; --- \LLMWPTRSYNC: reconcile WPTR with the queue's LIVE rptr, before the block
+    ; copy overwrites it. Queue 4 KiB -> QUEUE_SIZE 9 -> queue_size 1024; plant
+    ; rptr=0x300 so kfd's formula must produce the next queue boundary, not 0.
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_PQ_RPTR
+    mov dword [rbx+rax*4], 0x300
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov dword [amd_wptrsync_on], 1
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]
+    xor esi, esi
+    xor edx, edx
+    call amd_hqd_load
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_PQ_WPTR_LO
+    cmp dword [rbx+rax*4], 0x700     ; (0x300) + 1024, per kgd_hqd_load
+    jne .fail
+    ; flag off: WPTR stays as the MQD left it (0)
+    mov dword [amd_wptrsync_on], 0
+    mov eax, AMD_CP_HQD_PQ_WPTR_LO
+    mov dword [rbx+rax*4], 0
+    mov eax, AMD_CP_HQD_PQ_RPTR
+    mov dword [rbx+rax*4], 0x300
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]
+    xor esi, esi
+    xor edx, edx
+    call amd_hqd_load
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_PQ_WPTR_LO
+    cmp dword [rbx+rax*4], 0
+    jne .fail
+
     ; --- \LLMQOS: PERSISTENT_STATE must equal the live working value ---
     mov dword [amd_qos_on], 1
     lea rdi, [mqd_buf]
@@ -2482,6 +2516,7 @@ amd_hqd_slot_packed:resd 1
 amd_dequeue_on:     resd 1
 amd_qos_on:         resd 1
 amd_wptrsync_on:    resd 1
+amd_hqd_live_rptr:  resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1

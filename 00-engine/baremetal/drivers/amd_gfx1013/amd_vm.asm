@@ -411,6 +411,18 @@ api amd_hqd_load
     mov edx, [amd_hqd_sel_queue]
     mov ecx, [amd_hqd_sel_vmid]
     call amd_hqd_select
+    ; CP_HQD_PQ_RPTR lives INSIDE the 56-register block (0x1fb3 - 0x1fa9 = index 10),
+    ; so the block copy overwrites the queue's live read pointer with the MQD's zero.
+    ; \LLMWPTRSYNC needs the live value, so it must be read before the copy.
+    cmp dword [amd_wptrsync_on], 0
+    je .no_rptr_read
+    mov edi, AMD_CP_HQD_PQ_RPTR
+    call amd_rreg32
+    mov [amd_hqd_live_rptr], eax
+    jmp .rptr_done
+.no_rptr_read:
+    mov dword [amd_hqd_live_rptr], 0
+.rptr_done:
     mov r15d, AMD_CP_MQD_BASE_ADDR
     xor ebx, ebx
 .copy:
@@ -504,8 +516,7 @@ api amd_hqd_load
     mov ebx, 2
     shl ebx, cl
     lea r15d, [rbx-1]
-    mov edi, AMD_CP_HQD_PQ_RPTR
-    call amd_rreg32
+    mov eax, [amd_hqd_live_rptr]     ; captured before the block copy
     test eax, eax
     jz .no_wptrsync                  ; rptr 0: nothing stale, leave the MQD's WPTR
     and eax, r15d                    ; guessed = rptr & (queue_size-1)
