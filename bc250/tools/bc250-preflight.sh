@@ -15,7 +15,10 @@ ESP=${ESP:-/boot}
 CONF=$ESP/limine.conf
 SAFE_ENTRY=Linux-no-amdgpu
 BLI_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+EVF=${EVF:-/sys/firmware/efi/efivars}
 EXPLAIN=0
+GUARD_UNIT=${GUARD_UNIT:-/etc/systemd/system/bc250-guard.service}
+BOOT_EPOCH=${BOOT_EPOCH:-}
 [ "${1:-}" = "--explain" ] && EXPLAIN=1
 
 fails=0
@@ -26,9 +29,9 @@ why()  { [ "$EXPLAIN" = 1 ] && printf '        %s\n' "$1"; return 0; }
 
 efivar_get() {
     python3 - "$1" "$BLI_GUID" <<'PY'
-import glob, sys
+import glob, os, sys
 name, guid = sys.argv[1], sys.argv[2]
-for path in glob.glob(f"/sys/firmware/efi/efivars/{name}-*"):
+for path in glob.glob(os.path.join(os.environ.get("EVF","/sys/firmware/efi/efivars"), f"{name}-*")):
     print(open(path, "rb").read()[4:].decode("utf-16-le", "replace").rstrip("\0"))
     break
 PY
@@ -44,13 +47,17 @@ else
     bad "entry /$SAFE_ENTRY missing from $CONF"
     why "without it there is nothing to fall back to that will not probe the GPU"
 fi
-if awk -v e="/$SAFE_ENTRY" '$0==e{f=1;next} /^\//{f=0} f && /cmdline:/' "$CONF" 2>/dev/null | grep -q 'amdgpu'; then
-    if awk -v e="/$SAFE_ENTRY" '$0==e{f=1;next} /^\//{f=0} f && /cmdline:/' "$CONF" | grep -qE 'module_blacklist=amdgpu|modprobe.blacklist=amdgpu|amdgpu.modeset=0'; then
-        pass "/$SAFE_ENTRY does not bind amdgpu"
-        why "amdgpu's probe on a half-initialised GPU is what hung the box before"
-    else
-        bad "/$SAFE_ENTRY cmdline mentions amdgpu but does not blacklist it"
-    fi
+# The blacklist must actually be there. An entry *named* Linux-no-amdgpu that
+# does not blacklist amdgpu is worse than no safe entry at all, because the name
+# is what everyone trusts. Note amdgpu.modeset=0 is NOT sufficient - it still
+# loads and probes the driver, which is the part that hangs on a wedged GPU.
+safe_cmd=$(awk -v e="/$SAFE_ENTRY" '$0==e{f=1;next} /^\//{f=0} f && /cmdline:/' "$CONF" 2>/dev/null)
+if printf '%s' "$safe_cmd" | grep -qE 'module_blacklist=amdgpu|modprobe\.blacklist=amdgpu'; then
+    pass "/$SAFE_ENTRY blacklists the amdgpu module"
+    why "amdgpu's probe on a half-initialised GPU is what hung the box before"
+else
+    bad "/$SAFE_ENTRY does not blacklist amdgpu"
+    why "the entry name promises a GPU-free boot; the kernel has to actually not load it"
 fi
 
 # 2. The default must be the safe entry, and remembered entries must be off.
@@ -79,7 +86,7 @@ else
 fi
 
 # 4. The guard unit.
-if [ -f /etc/systemd/system/bc250-guard.service ] && systemctl is-enabled bc250-guard.service >/dev/null 2>&1; then
+if [ -f "$GUARD_UNIT" ] && { [ "${SKIP_SYSTEMCTL:-0}" = 1 ] || systemctl is-enabled bc250-guard.service >/dev/null 2>&1; }; then
     pass "bc250-guard.service installed and enabled"
     why "enforces the two invariants above at every boot, whatever else changes"
 else
@@ -87,12 +94,12 @@ else
 fi
 
 # 5. The watchdog must have been OBSERVED to fire.
-stamp=/var/log/bc250-tco-test.stamp
+stamp=${STAMP:-/var/log/bc250-tco-test.stamp}
 if [ -f "$stamp" ]; then
     panic_epoch=$(sed -n 's/^PANIC_EPOCH=//p' "$stamp" | head -1)
     wdt=$(sed -n 's/^WDT_TIMEOUT=//p' "$stamp" | head -1)
     pan=$(sed -n 's/^PANIC_TIMEOUT=//p' "$stamp" | head -1)
-    boot_epoch=$(date -d "$(uptime -s)" +%s 2>/dev/null || echo 0)
+    boot_epoch=${BOOT_EPOCH:-$(date -d "$(uptime -s)" +%s 2>/dev/null || echo 0)}
     if [ "${panic_epoch:-0}" -gt 0 ] && [ "$boot_epoch" -gt "$panic_epoch" ]; then
         delay=$((boot_epoch - panic_epoch))
         # Within a few seconds of the watchdog timeout means the TCO fired.

@@ -27,15 +27,16 @@ LOG=${LOG:-/var/log/bc250-guard.log}
 TOOLS=${TOOLS:-/root/bc250-tools/bc250-cycle.sh}
 SAFE_ENTRY=Linux-no-amdgpu
 BLI_GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+EVF=${EVF:-/sys/firmware/efi/efivars}
 LIMINE_GUID=03884334-1756-4978-9c8c-86fb8998b4ea
 
 say() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG"; }
 
 efivar_get() {   # name -> stdout (empty if unset)
     python3 - "$1" "$BLI_GUID" <<'PY'
-import glob, sys
+import glob, os, sys
 name, guid = sys.argv[1], sys.argv[2]
-for path in glob.glob(f"/sys/firmware/efi/efivars/{name}-*"):
+for path in glob.glob(os.path.join(os.environ.get("EVF","/sys/firmware/efi/efivars"), f"{name}-*")):
     print(open(path, "rb").read()[4:].decode("utf-16-le", "replace").rstrip("\0"))
     break
 PY
@@ -43,8 +44,8 @@ PY
 
 last_booted() {
     python3 - "$LIMINE_GUID" <<'PY'
-import glob, sys
-for path in glob.glob(f"/sys/firmware/efi/efivars/LimineLastBootedEntry-*"):
+import glob, os, sys
+for path in glob.glob(os.path.join(os.environ.get("EVF","/sys/firmware/efi/efivars"), "LimineLastBootedEntry-*")):
     print(open(path, "rb").read()[4:].decode("ascii", "replace").rstrip("\0"))
     break
 PY
