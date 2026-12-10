@@ -345,3 +345,22 @@ boot-only failure into a host-side check that runs in a second.
 Host-side work is otherwise exhausted: every remaining question (doorbell invocation,
 poller effect, queue scheduling) needs a boot. Image `310e1a92` is committed and waiting
 with \LLMDOORBELL for the next supervised cycle.
+
+## ~16:10Z: host-side phase closed
+
+Every host-side item is done. Board checked: up 84 min, no watchdog armed, image `02648c51`
+deployed, 8 LLM flags present, preflight PASS.
+
+I am deliberately not inventing further host items. The honest reason: the three questions
+left (does the doorbell work now that its pointer is valid, does the poller's effect appear,
+is the queue scheduled at all) are all answered by one cycle, and no amount of offline
+analysis substitutes for it. Adding more checks would produce activity rather than
+information.
+
+If a later run finds this note and nothing else has changed, the correct action is to
+confirm the board is still up and stop - not to write more documents.
+
+The one thing worth doing before the next cycle, and it is 30 seconds of operator time:
+confirm the doorbell address the image computes. Image `310e1a92` records it as dump fact
+`0xF0000`; if it reads `0xd0000000` the fallback worked, and if it reads 0 the pointer is
+still invalid and the cycle would be the fourth in a row testing nothing.
