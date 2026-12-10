@@ -39,6 +39,12 @@ api amd_mmio_init
     mov eax, 1
     ret
 
+%ifdef AMD_MMIO_TRACE
+extern amd_trace_n
+extern amd_trace_buf
+%define AMD_TRACE_MAX 512
+%endif
+
 ; edi = dword register offset -> eax
 api amd_rreg32
     mov eax, edi
@@ -55,6 +61,28 @@ api amd_wreg32
     mov rdx, [amd_bar0]
     add rdx, rax
     mov [rdx], esi
+%ifdef AMD_MMIO_TRACE
+    ; Host tests only: record (offset, value) so the *sequence* of writes can be
+    ; checked, not just the final register contents. Every bug this driver has had
+    ; in the queue path was a missing or misordered write (no EOP fetcher, poller
+    ; armed after ACTIVE, ACTIVE before the base registers), and none of those is
+    ; visible in a final-state assertion.
+    push rbx
+    push rcx
+    mov ebx, [amd_trace_n]
+    cmp ebx, AMD_TRACE_MAX
+    jae .no_trace
+    mov ecx, ebx
+    shl ecx, 3
+    lea rbx, [amd_trace_buf]
+    add rbx, rcx
+    mov [rbx], edi
+    mov [rbx+4], esi
+    inc dword [amd_trace_n]
+.no_trace:
+    pop rcx
+    pop rbx
+%endif
     ret
 
 ; edi = off, esi = mask, edx = want, rcx = iters -> eax = 1 if (reg & mask) == want

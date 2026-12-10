@@ -23,6 +23,7 @@ default rel
 
 %include "drivers/amd_gfx1013/amd_regs.inc"
 
+%define AMD_MMIO_TRACE 1
 section .text
 %include "drivers/amd_gfx1013/amd_mmio.asm"
 %include "drivers/amd_gfx1013/amd_gpuvm.asm"
@@ -87,6 +88,7 @@ _start:
     call test_telemetry
     call test_alloc
     call test_doorbell
+    call test_load_sequence
 
     mov edi, [failures]                   ; exit(failures)
     mov eax, 60
@@ -1958,6 +1960,152 @@ test_alloc:
     ret
 
 ; ---------------------------------------------------------------------------
+; The ORDER of the queue load, not just the values.
+;
+; Every bug this driver has had in the queue path was a missing or misordered
+; write: no EOP fetcher strobe, the poller armed after ACTIVE, ACTIVE before the
+; base registers, the doorbell logic not enabled. A final-state assertion cannot
+; see any of those, so this scans the MMIO trace against kgd_hqd_load
+; (kfd_gfx_v10.c:209-289), which does exactly this and nothing else.
+;
+; Asserted invariants, each with the line it comes from:
+;   1. a contiguous 56-dword block starting at CP_MQD_BASE_ADDR   (mqd_hqd loop)
+;   2. DOORBELL_EN written after that block            ("Activate doorbell logic
+;                                                        before triggering WPTR
+;                                                        poll")
+;   3. CP_HQD_EOP_RPTR with INIT_FETCHER set            ("Start the EOP fetcher")
+;   4. CP_HQD_ACTIVE last of the CP writes              ("Enable the queue")
+test_load_sequence:
+    mov dword [amd_trace_n], 0
+    mov dword [amd_doorbell_on], 0
+    mov dword [amd_hqd_poll_enable], 0
+    lea rbx, [fake_bar0]
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    mov eax, AMD_CP_HQD_ACTIVE
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]   ; hqd_load takes the register window
+    xor esi, esi                  ; no poller queue mask
+    mov edx, 1                    ; doorbell enabled
+    call amd_hqd_load
+
+    mov r15d, [amd_trace_n]
+    test r15d, r15d
+    jz .fail
+    lea rbx, [amd_trace_buf]
+
+    ; --- walk the block: base+0 .. base+55, except the ACTIVE slot ---
+    ; amd_hqd_load copies 55 of the 56 registers and leaves CP_HQD_ACTIVE for the
+    ; end. kgd_hqd_load instead copies all 56 (writing whatever ACTIVE the MQD
+    ; holds - and ours holds 1) and then forces ACTIVE again. Our way cannot
+    ; activate a queue whose BASE/CONTROL are still unwritten, so it is deliberate;
+    ; this test encodes that contract rather than the kernel's exact ordering.
+    xor ecx, ecx
+.blk_scan:
+    cmp ecx, r15d
+    jae .fail
+    mov eax, ecx
+    shl eax, 3
+    lea rdx, [rbx+rax]
+    cmp dword [rdx], AMD_CP_MQD_BASE_ADDR
+    je .blk_found
+    inc ecx
+    jmp .blk_scan
+.blk_found:
+    mov r14d, ecx                    ; index of the first block write
+    xor r9d, r9d                     ; k = register index within the block
+    mov r11d, ecx                    ; p = trace index
+.blk_cont:
+    cmp r9d, AMD_HQD_BLOCK_REGS
+    jae .blk_done
+    cmp r9d, AMD_HQD_ACTIVE_IDX      ; left for the end: consumes no trace entry
+    jne .blk_check
+    inc r9d
+    jmp .blk_cont
+.blk_check:
+    cmp r11d, r15d
+    jae .fail
+    mov eax, r11d
+    shl eax, 3
+    lea rdx, [rbx+rax]
+    mov eax, [rdx]
+    mov r10d, AMD_CP_MQD_BASE_ADDR
+    add r10d, r9d
+    cmp eax, r10d
+    jne .fail
+    inc r11d
+    inc r9d
+    jmp .blk_cont
+
+.blk_done:
+    ; --- 2,3,4: scan forward from the block for the ordered writes ---
+    mov ecx, r11d                    ; first index after the block
+    xor r8d, r8d                     ; bit0 dbe, bit1 eop, bit2 active
+.order_scan:
+    cmp ecx, r15d
+    jae .order_done
+    mov eax, ecx
+    shl eax, 3
+    lea rdx, [rbx+rax]
+    mov eax, [rdx]                   ; offset
+    mov r10d, [rdx+4]                ; value
+
+    ; ACTIVE must be the LAST CP write: nothing later may be a CP/HQD register
+    cmp eax, AMD_CP_HQD_ACTIVE
+    jne .not_active
+    test r8d, 4
+    jnz .fail                        ; ACTIVE written twice
+    or r8d, 4
+    jmp .order_next
+.not_active:
+    ; before ACTIVE: doorbell enable, then the EOP fetcher
+    test r8d, 4
+    jz .pre_active
+    ; after ACTIVE only the queue deselect may appear (GRBM_GFX_CNTL, which is
+    ; what amd_hqd_select/deselect actually write - not GRBM_GFX_INDEX)
+    cmp eax, AMD_MM_GRBM_GFX_CNTL
+    jne .fail
+    jmp .order_next
+.pre_active:
+    cmp eax, AMD_CP_HQD_PQ_DOORBELL_CONTROL
+    jne .not_dbe
+    test r10d, AMD_HQD_DOORBELL_EN
+    jz .fail                         ; must carry DOORBELL_EN
+    or r8d, 1
+    jmp .order_next
+.not_dbe:
+    cmp eax, AMD_CP_HQD_EOP_RPTR
+    jne .order_next
+    test r10d, AMD_HQD_EOP_INIT_FETCHER
+    jz .fail                         ; must carry INIT_FETCHER
+    test r8d, 1
+    jz .fail                         ; doorbell logic must be enabled first
+    or r8d, 2
+.order_next:
+    inc ecx
+    jmp .order_scan
+
+.order_done:
+    ; all three must have happened, in that order (the bits prove the order)
+    cmp r8d, 7
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_seq]
+    call print
+    inc dword [failures]
+    ret
+
+print_hex4:
+    push rsi
+    shr esi, 16
+    call print_hex2
+    pop rsi
+    jmp print_hex2
+
+; ---------------------------------------------------------------------------
 ; Doorbell path: byte offsets and range values, from kfd_mqd_v10.c and
 ; gfx_v10_0.c. The MEC range is in BYTES (index*8) and DOORBELL_OFFSET is masked
 ; to 0x0ffffffc, so both derive from the same index and must agree.
@@ -1987,13 +2135,9 @@ test_doorbell:
     mov dword [rbx+rax*4], 1
     lea rdi, [fake_bar0]
     call amd_mmio_init
-    lea rdi, [mqd_buf]
-    mov rsi, 0x0000000200001000
-    mov rdx, 0x0000000300002000
-    mov ecx, 4096
-    xor r8d, r8d
-    mov r9, 0x0000000400003000
-    lea r10, [rptr_report_buf]
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]   ; hqd_load takes the register window
+    xor esi, esi                  ; no poller queue mask
+    mov edx, 1                    ; doorbell enabled
     call amd_hqd_load
     lea rbx, [fake_bar0]
     mov eax, AMD_CP_MEC_DOORBELL_RANGE_LOWER
@@ -2078,6 +2222,8 @@ section .data
 failures:     dd 0
 hx2:          db "00", 0
 msg_nl2:      db 10, 0
+msg_nl:              db 10, 0
+msg_seq:            db "FAIL: hqd_load write sequence", 10, 0
 msg_doorbell:        db "FAIL: doorbell encoding", 10, 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
@@ -2196,5 +2342,7 @@ fw_rlc:             resb 0x200
 desc2:              resq 6
 gpu_arena2:         resb 16*4096
 aql_ring:           resb 4096
+amd_trace_n:        resd 1
+amd_trace_buf:      resb 8*512
 fake_bar2:          resb 256
 kern_img:           resb 0x2000
