@@ -111,3 +111,29 @@ and the community logs document that *rebinding* hangs the host. A reboot restor
 everything, and the Linux watchdog now guarantees a hung kernel recovers, so
 phase 2 is only acceptable with the watchdog `active` and the safe default entry in
 place.
+
+## Update ~05:00Z: three agents, and a standing rule about re-inventing
+
+Running in parallel, all on the `pi` default model (the one that will not run out of
+credits):
+
+1. **UEFI shim harness** (implementation) - run the driver asm in a host process with
+   fake MMIO and a shim for the EFI services it calls.
+2. **Research: what already exists for BC-250 / gfx013** - upstream patches, forks,
+   anyone who ran compute on this chip without an OS, known MEC/AQL blockers,
+   firmware availability. Output: `reference/community-research-2026-12-10.md`.
+3. **Design: run the EFI driver inside Linux** - QEMU+OVMF+VFIO passthrough vs
+   emulation vs userspace harness vs UEFI-on-Linux runners, with device-reset
+   recovery (FLR / BACO / unbind-rebind) checked against this part.
+   Output: `plans/2026-12-10-efi-under-linux.md`.
+
+### New standing rule
+
+**Research before deriving.** `bc250-community/` already holds clones of six
+community repos; the operator's point is that out-of-tree patches for this chip
+exist on GitHub and we may be re-solving solved problems. Before implementing any
+further driver change, check `reference/community-research-2026-12-10.md` and the
+community clones. Record in the commit message which sources were checked.
+
+Applies especially to: firmware versions, the 40 CU unlock, MEC behaviour, and
+anything about queue scheduling.
