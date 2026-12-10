@@ -45,6 +45,57 @@ said, what it means. Newest last. Marker codes are decoded by
 
 ---
 
+## 2026-12-10 (evening) — recovery gates armed for real, and two doorbell cycles
+
+The board came back on the console. Before touching anything: the recovery protocol
+was executed and verified, because the last power cycle had been spent and the rule
+is that no image is deployed until the board can get itself back.
+
+**Recovery, verified rather than armed-on-paper:**
+
+1. Deployed the scripts and ran `bc250-cycle.sh setup`, then `safe-default on`:
+   `remember_last_entry: no`, `LoaderEntryDefault = Linux-no-amdgpu`.
+2. Rebooted. It landed on `Linux-no-amdgpu` (`module_blacklist=amdgpu` in cmdline) -
+   the payload-free fallback works.
+3. `bc250-tco-test.sh`. The first run used 30 s watchdog vs 45 s backstop and was
+   **ambiguous**: 30 s + ~16 s of POST is the same wall-clock as 45 s + none. Widened
+   to 20 s vs 120 s and re-ran: **back in 36 s**, where the backstop would have been
+   ~135 s. The FCH TCO fires - a hard hang resets the SoC. That was the unverified
+   assumption under every previous cycle.
+4. `bc250-preflight.sh` printed **PASS** on all eight checks, including the observed
+   watchdog, and `bc250-deploy.sh` runs it before copying.
+
+**Cycle A - the doorbell path** (image `8a809f61`, ESP: `\LLMDOORBELL` +
+`\LLMCPUCODE` so the only changed variable was the doorbell). Timed out:
+`LLMFAIL=0x0c`. The dump showed the queue fully configured - `ACTIVE=1`,
+`DOORBELL_CONTROL=0x4000000a` (EN | offset 8 | BIF_DROP), `CP_PQ_STATUS=2`,
+`PQ_WPTR_LO=1`, **`CP_HQD_ERROR=0`** - and `PQ_RPTR=0`.
+
+**Cycle B - instrumented** (image `1d4bd156`). The register dump gained synthetic
+facts tagged `0xF0000+n`, because "the write was skipped" and "the write landed and
+was ignored" look identical in a register file. Result:
+
+- `0xF0000 = 0xd0000000` - BAR2 found; `lspci` confirms 2 MiB at that address
+- `0xF0002 = 0` - the doorbell word does not read back (ambiguous: doorbell
+  apertures are usually write-only)
+- `0xF0003 = 0` - `CP_PQ_STATUS.DOORBELL_UPDATED` never set: **the CP saw no
+  doorbell update**
+- `0xF0004 = 0` - the read pointer the CP writes into our memory: never moved
+
+Conclusion, in `reference/submit-path.md`: the doorbell was never the missing piece.
+`gfx_v10_0_map_queues()` emits `PACKET3_MAP_QUEUES` on the **KIQ ring** carrying the
+doorbell index, and that is how the MEC learns a queue exists and which doorbell
+belongs to it. An MQD in the HQD register file *describes* a queue; it does not
+*schedule* one. amdgpu always maps before loading - which is also why its
+`set_wptr` can just ring a doorbell.
+
+**Both earlier hypotheses are now closed by measurement**, not argument: the poller
+is off on a working system (`CP_PQ_WPTR_POLL_CNTL = 0`, `_CNTL1 = 0`), and the
+doorbell alone cannot wake an unmapped queue.
+
+Next: a KIQ ring (PM4) and one `MAP_QUEUES`. `gfx_v10_0_kiq_init_queue()` is the
+reference.
+
 ## 2026-12-10 (offline) — reading the kernel instead of guessing
 
 The board did not come back after cycle 5 and the last power cycle is spent, so
