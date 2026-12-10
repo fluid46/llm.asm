@@ -416,6 +416,31 @@ api amd_hqd_load
     ; CP_HQD_PQ_RPTR lives INSIDE the 56-register block (0x1fb3 - 0x1fa9 = index 10),
     ; so the block copy overwrites the queue's live read pointer with the MQD's zero.
     ; \LLMWPTRSYNC needs the live value, so it must be read before the copy.
+    ; \LLMSCHED. Measured: our RLC_CP_SCHEDULERS reads 0x58504840, the working GPU reads
+    ; 0x5850c0c8 - the same me/pipe map with the enable bits (0x80) clear. The RLC knows
+    ; which queues exist and is never told to schedule them. Mirrors kiq_setting: keep
+    ; the other bytes, put our me/pipe/queue in slot 0, OR 0x80.
+    cmp dword [amd_sched_on], 0
+    je .no_sched
+    mov edi, AMD_RLC_CP_SCHEDULERS
+    call amd_rreg32
+    and eax, 0xffffff00
+    mov ecx, [amd_hqd_sel_meid]
+    and ecx, 3
+    shl ecx, 5
+    mov edx, [amd_hqd_sel_pipe]
+    and edx, 3
+    shl edx, 3
+    or ecx, edx
+    mov edx, [amd_hqd_sel_queue]
+    and edx, 7
+    or ecx, edx
+    or ecx, 0x80
+    or eax, ecx
+    mov esi, eax
+    mov edi, AMD_RLC_CP_SCHEDULERS
+    call amd_wreg32
+.no_sched:
     ; UNCONDITIONAL: this is instrumentation, not behaviour. Gating it behind
     ; \LLMWPTRSYNC meant a cycle without that flag reported nothing at all - measured
     ; 2026-12-10, cycle 1 came back with no 0xF000x facts for exactly that reason.
@@ -582,31 +607,6 @@ api amd_hqd_load
     mov edi, AMD_CP_PQ_STATUS
     call amd_wreg32
 .no_db_enable:
-    ; \LLMSCHED. Measured: our RLC_CP_SCHEDULERS reads 0x58504840, the working GPU reads
-    ; 0x5850c0c8 - the same me/pipe map with the enable bits (0x80) clear. The RLC knows
-    ; which queues exist and is never told to schedule them. Mirrors kiq_setting: keep
-    ; the other bytes, put our me/pipe/queue in slot 0, OR 0x80.
-    cmp dword [amd_sched_on], 0
-    je .no_sched
-    mov edi, AMD_RLC_CP_SCHEDULERS
-    call amd_rreg32
-    and eax, 0xffffff00
-    mov ecx, [amd_hqd_sel_meid]
-    and ecx, 3
-    shl ecx, 5
-    mov edx, [amd_hqd_sel_pipe]
-    and edx, 3
-    shl edx, 3
-    or ecx, edx
-    mov edx, [amd_hqd_sel_queue]
-    and edx, 7
-    or ecx, edx
-    or ecx, 0x80
-    or eax, ecx
-    mov esi, eax
-    mov edi, AMD_RLC_CP_SCHEDULERS
-    call amd_wreg32
-.no_sched:
 .ok:
     call amd_hqd_deselect
     mov eax, 1
