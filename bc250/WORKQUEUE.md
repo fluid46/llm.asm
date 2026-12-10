@@ -242,3 +242,11 @@ the function needs checking rather than the formula; (b) `r15d`/`ebx` are reused
 block and may be live later in `hqd_load`; (c) `amd_rreg32` clobbers `rdx`, so the
 stale RPTR value must not live in `edx` across the call (the current code keeps it in
 `edx` only after the call - verify). Do not deploy the flag until the test is green.
+
+## ~07:00Z: new item from the HQD window audit
+
+- [ ] K. Capture `CP_HQD_ERROR` (idx 51) **before** the block copy, alongside
+      `amd_hqd_live_rptr`, and record it as a dump fact. It is inside the 56-dword
+      window, so the copy stamps it with the MQD's zero and every "CP_HQD_ERROR=0, no
+      fault reported" claim so far was reading our own value. Host-test that the
+      captured value is the pre-copy one. See reference/hqd-window-audit.md.
