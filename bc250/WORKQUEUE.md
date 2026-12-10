@@ -279,3 +279,11 @@ the decision matrix, and an explicit statement of what would falsify the current
 
 Health check for future runs (read-only, cheap):
 `ssh bc250@192.168.50.222 "sudo -S -p '' sh -c 'uptime -s; ls /dev/watchdog; lsmod | grep -c ^amdgpu; /root/bc250-tools/bc250-preflight.sh | tail -1'" < secret`
+
+## ~12:50Z: clean-build handoff verification
+
+`HANDOFF_VERIFICATION.md` records a from-clean build and the full test sweep so the next
+session starts from a known-good tree: build exit 0, image md5 `1060b4dfaf1aa319fcb55a67319b37ec`,
+smoke + PSP sim PASS, 78/40/23/10 register facts with 0 mismatches, kernels PASS, recovery
+10/10. Two known non-green items documented with reasons (9 absolute-relocation warnings,
+and report.py's RLC_CGCG_CGLS_CTRL mismatch deliberately left loud).
