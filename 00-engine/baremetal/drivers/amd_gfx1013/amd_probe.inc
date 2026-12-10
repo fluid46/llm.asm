@@ -976,7 +976,18 @@ api amd_early_init
     mov edi, AMD_TCOHOLD_SECONDS
     call amd_watchdog_arm
     mov dword [amd_tco_hold], eax     ; 1 = leave it armed on the way out
-    mov edi, 0xE0D                    ; marker: TCO held across the chainload
+    ; MEASURED 2026-12-10: the armed timer does NOT survive the reboot. Marker 0xE0D
+    ; was written, the deadline passed, and the board never reset - the firmware
+    ; reinitialises the FCH TCO during POST. So this cannot protect a Linux boot
+    ; whose amdgpu probe hangs, which was its whole purpose. The marker now carries
+    ; arm-success | 0x100 so a future run can tell "failed to arm" from "armed, and
+    ; did not survive".
+    mov esi, eax
+    test eax, eax
+    jz .hold_failed
+    or esi, 0x100
+.hold_failed:
+    mov edi, 0xE0D
     call amd_boot_marker_val
     mov dword [amd_early_done], 1
     mov eax, 1

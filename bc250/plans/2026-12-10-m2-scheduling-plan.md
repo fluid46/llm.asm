@@ -92,12 +92,27 @@ last ran on it, and the cmdline carries `nowatchdog`, so a hang during amdgpu's
 probe is a power cycle. That is precisely the failure the safe default exists to
 prevent, so it must not be walked into casually.
 
-**Mitigation (small, reuses existing machinery):** add `\LLMTCOHOLD` to the image —
-arm the TCO at exit with a long timeout (~180 s) and do **not** disarm — then
-chainload. If amdgpu hangs in probe, the TCO resets the SoC by itself; if the boot
-succeeds, the guard service clears the timer well before it expires. That converts
-"boot amdgpu and hope" into a bounded risk, and it is the only reason a normal boot
-is acceptable at all right now.
+**Mitigation attempted, and it DOES NOT WORK — measured 2026-12-10.**
+
+`\LLMTCOHOLD` was implemented and run: the image armed the FCH TCO for 180 s and
+left it armed across the chainload, doing no GPU work (marker `0xE0D`, image
+`8e938dda`). The deadline passed and **the board never reset**; boot time was
+unchanged. The firmware reinitialises the FCH TCO during POST, so an armed timer
+cannot be carried across a reboot. It therefore cannot protect a Linux boot whose
+amdgpu probe hangs.
+
+Consequences:
+- The "bounded risk" claim in the earlier draft of this plan is withdrawn. A normal
+  boot on a GPU our image last touched carries a real, unmitigated power-cycle risk.
+- Nothing software-side fixes it: the hang is in amdgpu's probe, before systemd, so
+  no watchdog service is running yet.
+- The guard now loads `sp5100_tco` and magic-closes `/dev/watchdog` anyway, in case a
+  timer ever does survive, and the `0xE0D` marker now distinguishes "failed to arm"
+  from "armed but did not survive".
+
+**So the oracle requires a supervised boot** — someone able to power-cycle the
+board. It is not something to start unattended, and it is deferred until that is
+agreed.
 
 ### 3.3 Then one guided cycle
 
@@ -136,9 +151,9 @@ Decision tree:
 
 1. **3.1 source diff** (no hardware). Candidates 1, 2, 4.
 2. **3.2 setup**: `\LLMTCOHOLD` + guard disarm. One image build, host-tested.
-3. **3.2 oracle**: boot normal Linux under TCO-hold, run the KFD probe, capture the
-   live AQL queue. Then `safe-default` back on.
+3. **3.2 oracle**: boot normal Linux **supervised** (TCO-hold does not work — see
+   §3.2), run the KFD probe, capture the live AQL queue. Then `safe-default` back on.
 4. **3.3 one cycle** with the justified change.
 
-Steps 1 and 2 are safe and offline. Step 3 is the only one carrying the amdgpu-probe
-risk, and it is bounded by the TCO.
+Steps 1 and 2 are safe and offline. Step 3 carries an *unmitigated* amdgpu-probe
+risk and needs a human who can power-cycle the board.

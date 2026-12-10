@@ -98,6 +98,10 @@ fi
 # A \LLMTCOHOLD cycle leaves the FCH TCO armed across the chainload so that a
 # hanging amdgpu probe resets the board. On a boot that worked, it must be cleared
 # or the timer would fire later. Magic-close is the documented way to stop it.
+if [ ! -e /dev/watchdog ]; then
+    modprobe sp5100_tco 2>/dev/null || true
+    sleep 1
+fi
 if [ -e /dev/watchdog ]; then
     { exec 3>/dev/watchdog; printf 'V' >&3; exec 3>&-; } 2>/dev/null \
         && say "watchdog timer cleared (magic close)" \
