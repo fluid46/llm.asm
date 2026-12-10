@@ -415,8 +415,9 @@ api amd_hqd_load
     ; CP_HQD_PQ_RPTR lives INSIDE the 56-register block (0x1fb3 - 0x1fa9 = index 10),
     ; so the block copy overwrites the queue's live read pointer with the MQD's zero.
     ; \LLMWPTRSYNC needs the live value, so it must be read before the copy.
-    cmp dword [amd_wptrsync_on], 0
-    je .no_rptr_read
+    ; UNCONDITIONAL: this is instrumentation, not behaviour. Gating it behind
+    ; \LLMWPTRSYNC meant a cycle without that flag reported nothing at all - measured
+    ; 2026-12-10, cycle 1 came back with no 0xF000x facts for exactly that reason.
     mov edi, AMD_CP_HQD_PQ_RPTR
     call amd_rreg32
     mov [amd_hqd_live_rptr], eax
@@ -430,9 +431,6 @@ api amd_hqd_load
     cmp dword [amd_dbg_n], 6
     jae .rptr_done
     mov dword [amd_dbg_n], 6
-    jmp .rptr_done
-.no_rptr_read:
-    mov dword [amd_hqd_live_rptr], 0
 .rptr_done:
     mov r15d, AMD_CP_MQD_BASE_ADDR
     xor ebx, ebx
