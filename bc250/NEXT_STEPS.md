@@ -1,84 +1,128 @@
-# NEXT STEPS — BC-250 bare-metal port (written 2026-12-10, overnight session)
+# NEXT STEPS — BC-250 bare-metal port (rewritten 2026-12-10, offline research session)
 
 ## Where the tree stands
 
-Branch `bc250-gfx1013`, up to date with upstream `6d37993`. Host tests all green
-(`make -C 00-engine/baremetal amd-tests`, `tests/reg_offsets.py` 59 defines,
-`kernels/gfx1013 make verify` 5 kernels). Current image: build it, don't trust a
-hash from this file.
+Branch `bc250-gfx1013`. Host tests all green (`make -C 00-engine/baremetal
+amd-tests`, `00-engine/baremetal/tests/reg_offsets.py` → **141 register facts, 0
+mismatches**, `kernels/gfx1013 make verify`). Build the image, don't trust a hash
+from this file.
 
-**Proved on silicon:** the bring-up completes (`\LLMBOOT.DAT` = `0xf000`), the RLC
-runs loaded microcode (`RLC_CNTL[0]=1`, `RLC_GPM_STAT[22]=0`), and the PSP GPCOM
-path works end to end.
+**Proved on silicon:** the bring-up completes (`\LLMBOOT.DAT` = `0xf000`); the PSP
+GPCOM path works end to end (`SETUP_TMR` + ten `LOAD_IP_FW` frames); the RLC runs
+loaded microcode (`RLC_CNTL[0]=1`, `RLC_GPM_STAT=0x00b40016`); the CP unhalts
+(`CP_STAT=0`); GPUVM maps and attaches; the AQL queue goes **ACTIVE** with our ring
+base and our `PQ_CONTROL`; our `CP_HQD_PQ_WPTR_LO` write **lands**.
 
-**Where it stops:** the M2 gate (one AQL kernel dispatched, result read back). It
-fails with a completion timeout, and the decisive evidence was that the **MEC
-register block does not answer** — reading `CP_HQD_*` with ME 1 selected hung the
-bus while ME 0 reads returned 0. The MEC has no microcode, because PSP mode
-skipped stages 6-8: that is only safe in amdgpu because its RLC autoload moves the
-CP images into place, and `AUTOLOAD_RLC` never runs on this part
-(`autoload_supported = false`). **Stages 6-8 now run in both modes.**
+**Where it stops:** `CP_HQD_PQ_RPTR` stays 0 — the MEC never fetched. That is the
+whole M2 gate.
+
+**What changed in this session (offline, no board):** the register bible
+(`reference/linux-ground-truth/`, seven block files) and the corrected sequence
+(`reference/bringup-sequence.md`) were produced from the kernel source plus the
+committed live captures. It re-ranks the suspects and corrects two beliefs:
+
+- **"The MEC has no microcode" is not established.** In PSP mode the kernel
+  *deliberately* skips its own CP ucode load because `LOAD_IP_FW` already placed
+  the images — so stages 6-8 are our addition, not a fix. What was actually
+  observed is "the MEC register block did not answer", which has a second
+  explanation: our stages 6-8 point `CP_*_IC_BASE_LO/HI` at a GPU VA **before**
+  GPUVM context 0 is enabled (amdgpu brings GMC up first, we do it after).
+- **The submit is a stronger suspect, in source.** `gfx_v10_0_ring_set_wptr_compute()`
+  writes a doorbell, and without one prints `"requires doorbell!"` and writes
+  *nothing* — there is no MMIO wptr path for a MEC ring (the `CP_RB0_WPTR`
+  fallback is GFX-only). The old note here ("the kernel's KIQ writes
+  `CP_RB0_WPTR`") was wrong: the KIQ uses a doorbell too.
 
 ## Do this next, in order
 
-1. **Run one hardware cycle** with the current image (build it first). It tests
-   two independent fixes at once that are both plausible unblocks:
-   - stages 6-8 now load the PFP/CE/MEC microcode ourselves;
-   - `GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_LO32` now carries the PTE `VALID` bit
-     (the live reference is `0x6fe00001`; we wrote the bare aligned address).
-   Expect either `0x8f9` + payload `0x324D403035324342` (M2 met) or a failure code
-   in `\LLMFAIL.DAT` with `\LLMR6.DAT` (queue registers) and `\LLMR7.DAT` (CP
-   state right after the ucode load). The watchdog is armed around both the
-   bring-up and the M2 gate, so a hang should self-reset in ~90 s.
+0. **Free, no hardware cycle:** when the board answers, run the capture that could
+   not be taken today. It is read-only, cannot wedge anything, and fills the 14
+   gaps in `emulation/PENDING-CAPTURE.txt`:
 
-2. **If the MEC answers but the completion signal never fires, the next suspect is
-   the submit mechanism.** `amd_aql_submit` writes `CP_HQD_PQ_WPTR_LO`, i.e. a
-   doorbell-less submit. That is our own construction and nothing in amdgpu does
-   it: KFD rings a *doorbell*, and the kernel's KIQ writes `CP_RB0_WPTR`. The live
-   reference queue has `CP_HQD_PQ_DOORBELL_CONTROL = 0xe0000018` (DOORBELL_EN=1,
-   DOORBELL_OFFSET=6) whereas our MQD writes 0, and KFD's `hqd_load` forces
-   DOORBELL_EN on before triggering the wptr poll. Implementing the doorbell means
-   mapping BAR2 (2 MiB at `0xd0000000`), choosing an index, setting
-   `DOORBELL_OFFSET` in the MQD, and writing the wptr there instead of the
-   register. That is the most likely remaining blocker after the MEC.
+   ```
+   sudo python3 bc250/emulation/read_live.py > bc250/emulation/live-YYYY-MM-DD.tsv
+   python3 bc250/emulation/report.py          # then commit the tsv
+   ```
 
-3. **Get an AQL reference queue** to settle the AQL-specific `CP_HQD_PQ_CONTROL`
-   fields (SLOT_BASED_WPTR, NO_UPDATE_RPTR, QUEUE_FULL_EN) and the doorbell offset
-   encoding. KFD user queues are always AQL format, but nothing creates one on
-   this board by itself: `vulkaninfo` works (RADV GFX1013) yet leaves no KFD
-   client, and there are **no Vulkan headers installed** (runtime, `vkcube`,
-   `glslc` and `vulkaninfo` are). Options: a small Vulkan compute app written
-   against hand-declared types + `dlopen`, or a minimal GL/Vulkan dispatch through
-   an existing tool. Then `umr -uq kfd` dumps a real AQL queue to diff against.
+   Priority inside that set: `CP_PQ_WPTR_POLL_CNTL` / `_CNTL1` / `CP_PQ_STATUS` /
+   `CP_MEC_DOORBELL_RANGE_*` — they decide whether step 2 below is even needed.
+
+1. **One cycle: the wptr poller** (`CP_PQ_WPTR_POLL_CNTL.EN`, `POLL_ACTIVE` as the
+   observation). This is the doorbell-free way to wake a MEC queue: point
+   `CP_HQD_PQ_WPTR_POLL_ADDR` at our wptr word (already in the MQD), write
+   `CP_PQ_WPTR_POLL_CNTL1 = 1 << (pipe * num_queue_per_pipe + queue)`, then
+   `CP_PQ_WPTR_POLL_CNTL = EN | PERIOD`. A submit becomes a memory write + `sfence`.
+   No BAR2 mapping, no new address space, one code path.
+   Expect: `POLL_ACTIVE=1` on readback, then `CP_HQD_PQ_RPTR` advancing, then the
+   completion signal and marker `0x8f9` + `0x324D403035324342`.
+
+2. **If RPTR still never moves: `RPTR_BLOCK_SIZE = 9`.** KFD's AQL builder uses 5,
+   the live working queue holds 9 (`CP_HQD_PQ_CONTROL = 0xf030890a`). One constant,
+   one boot. (`report.py --fields CP_HQD_PQ_CONTROL` prints the reference decode.)
+
+3. **Only then: a real doorbell.** Map BAR2 (2 MiB at `0xd0000000`), set
+   `DOORBELL_OFFSET` in the MQD, `CP_MEC_DOORBELL_RANGE_LOWER/UPPER`
+   (`0x0305c`/`0x0305d`, in **bytes**: `index*2 << 2`), `CP_PQ_STATUS.DOORBELL_ENABLE=1`,
+   then write the wptr to the doorbell page. `kgd_hqd_load` also forces
+   `DOORBELL_EN=1` in `CP_HQD_PQ_DOORBELL_CONTROL` before arming anything — our MQD
+   leaves it 0.
+
+4. **Separately, a one-cycle question worth asking early:** with GPUVM now known to
+   belong *before* the CP ucode load, run the current image with **stages 6-8
+   disabled**. If the MEC answers and the queue loads, the PSP's load was
+   sufficient, stages 6-8 were a red herring, and the "MEC has no microcode"
+   theory dies. If it fails differently, that is information too.
+
+5. **Get an AQL reference queue** to settle the AQL-only `CP_HQD_PQ_CONTROL` fields
+   (SLOT_BASED_WPTR, NO_UPDATE_RPTR, QUEUE_FULL_EN) and the doorbell offset
+   encoding. KFD user queues are always AQL, and nothing creates one here by
+   itself: `vulkaninfo` works (RADV GFX1013) but leaves no KFD client, and there are
+   **no Vulkan headers installed** (runtime, `vkcube`, `glslc`, `vulkaninfo` are).
+   A small Vulkan compute app against hand-declared types + `dlopen` would do it;
+   then `umr -uq kfd` dumps a real AQL queue.
 
 ## The emulation harness (use this first, always)
 
-`bc250/emulation/` compares the driver against the *working* Linux GPU:
+`bc250/emulation/` compares the driver against the *working* Linux GPU. It now
+merges both committed captures — the 2026-12-08 postinit dump (PSP, RLC/CSB, THM)
+and the 2026-12-10 per-queue umr dump (the whole HQD window):
 
 ```
-# on the board (read-only; cannot wedge anything)
+# on the board (read-only)
 sudo python3 bc250/emulation/read_live.py > snapshot.tsv
-# anywhere (snapshot committed, so this works offline)
+# anywhere (both snapshots are committed, so this works offline)
 python3 bc250/emulation/report.py
 python3 bc250/emulation/report.py --fields CP_HQD_PQ_CONTROL
+python3 bc250/emulation/report.py --check-hqd-map      # capture list vs header
 ```
 
-`report.py` parses shifts/masks out of `gc_10_1_0_sh_mask.h`, so no bit table is
-hand-transcribed. 16 driver values currently MATCH the reference. Anything that
-stops matching is a regression; `KNOWN_DIFFS` lists the deviations we understand.
+`report.py` parses shifts/masks out of `gc_10_1_0_sh_mask.h` (no hand-transcribed
+bit table). **19 driver values MATCH the reference**; a drop is a regression.
+`KNOWN_DIFFS` lists every deviation we understand, with the reason.
+`--check-hqd-map` proves the 55 captured HQD names cover the 56-dword window with
+its one reserved hole — that is the "4-byte shift" class of bug, and the capture is
+the thing it would otherwise silently corrupt.
 
 **The key trick:** `umr --sbank <me> <pipe> <queue> <vmid>` does the same
-`GRBM_GFX_CNTL` selection the driver now does (`amd_hqd_select`). Skip it and the
-reference reads empty — that mistake cost a full debug cycle.
+`GRBM_GFX_CNTL` write the driver's `amd_hqd_select` does. Skip it and the reference
+reads empty — that mistake cost a full debug cycle.
 
 ## Open hardware questions
 
-- **24 vs 40 CU.** The board is fused to 24 (`CC=0xffe00000` after our unlock
-  writes, and KFD reports 24). Unresolved; `amd_enable_cus` stays opt-in.
-- **Does `CP_HQD_PQ_WPTR_LO` alone wake the MEC?** See step 2.
+- **24 vs 40 CU.** Mechanism known: the board is fused to 24 (`CC=0xfff80000`
+  cold), stock amdgpu enumerates from that fuse (hence KFD's 24), and the community
+  patch *clears* the fuse to get 40. One anomaly open: a Linux boot reads
+  `CC=0xffe00000` although nothing in stock amdgpu writes it — the writer is
+  unidentified, so don't trust that value as a reference. Dispatch at 40 CU is
+  unmeasured; `amd_enable_cus` stays opt-in.
+- **Does `CP_HQD_PQ_WPTR_LO` alone wake the MEC?** Step 1/3 answer it; the source
+  says no.
 - **CSB (clear-state buffer) is never programmed.** `RLC_CSIB_*` are 0 and the
-  bring-up skips `init_csb`; the RLC runs without it. The real data lives in
+  bring-up skips `init_csb`; the RLC runs without it. Data lives in
   `clearstate_gfx10.h` + `gfx_v10_0_get_csb_buffer` if it turns out to matter.
+- **HQD address fields do not read back** (`CP_MQD_BASE_ADDR == _HI == 0xf4` on a
+  live queue). Never validate a queue load from the base registers; use `ACTIVE`,
+  `PQ_CONTROL`, `WPTR_LO`, `RPTR`, `CP_HQD_ERROR`.
 
 ## Rules that must not be broken
 
@@ -92,3 +136,5 @@ reference reads empty — that mistake cost a full debug cycle.
 - Marker map and stage codes: `BRINGUP_RUNBOOK.md`. Cycle tool:
   `/root/bc250-tools/bc250-cycle.sh` (one-shot `LoaderEntryOneShot`, fallback
   pinned to `Linux-no-amdgpu` so a wedged GPU cannot hang the next Linux boot).
+- No `LOAD_TOC`, no `AUTOLOAD_RLC` — both are unreachable on this part and one was
+  rejected on silicon. `reference/linux-ground-truth/psp.md`.

@@ -10,7 +10,7 @@ this project. Do not treat (R) facts as ground truth without re-checking.
 |---|---|
 | OS / kernel | CachyOS, `7.3.6-3.453-cachyos-bc250` (custom, has `bc250_*` module params) |
 | CPU | 8 cores / 16 threads visible (Zen2), governor `schedutil`, 800–3200 MHz |
-| GPU | `1002:13fe` Cyan Skillfish, driver `amdgpu`, **GC 10.1.3**, BAR0 512 KiB @ `0xFE800000` |
+| GPU | `1002:13fe` Cyan Skillfish, driver `amdgpu`, **GC 10.1.3**, register window **BAR5** 512 KiB @ `0xFE800000` (BAR0 is the 256 MiB framebuffer aperture @ `0xc0000000`, BAR2 2 MiB doorbells @ `0xd0000000`) |
 | Memory | 15 566 640 kB total; **VRAM 512 MiB**, **GTT ~7600 MiB**; zram/zswap on |
 | Discovery | `umr -ddt`: GC base `0x1260`, THM `0x16600`, HDP `0xf20`, MMHUB `0x1a000`, SMUIO `0x16800`, SDMA0/1 `0x1260` |
 | CU registers | `CC_GC_SHADER_ARRAY_CONFIG = 0xffe00000`, `SPI_PG_ENABLE_STATIC_WGP_MASK = 0x1f`, `RLC_PG_ALWAYS_ON_WGP_MASK = 0x1f` |
@@ -21,13 +21,22 @@ this project. Do not treat (R) facts as ground truth without re-checking.
 | ROCm | **not installed** (`rocminfo`/`hipcc`/`rocm-smi` absent); `opencl-mesa` present |
 | Vulkan | RADV `AMD BC-250 (RADV GFX1013)`, Mesa 26.3.1, subgroupSize 64, 64 KiB LDS |
 
-**(V) CU-unlock ambiguity (open question).** Register state is fully unlocked
-(`SPI=0x1f`, `RLC=0x1f`, `CC=0xffe00000`), and `0x226f` matches the community's CC
-offset. Yet KFD reports `simd_count 48` → 24 CU. Per the duggasco A/B/A test,
-"enum 24 / dispatch 40" is the *no-speedup* state. Hypothesis: the running module
-has `bc250_cc_write_mode=0`, so the driver does not republish the CC value into
-its enumeration and `max_cu_per_sh` stays at the harvested 6. **Resolving this on
-silicon is a P0 experiment** (`TODO.md`); do not assume 40 CU until measured.
+**(V) CU-unlock ambiguity (mechanism found, one anomaly open).** Register state is
+fully unlocked (`SPI=0x1f`, `RLC=0x1f`, `CC=0xffe00000`), and `0x226f` matches the
+community's CC offset. Yet KFD reports `simd_count 48` → 24 CU. The mechanism is
+now pinned from source: `gfx_v10_0_get_wgp_active_bitmap_per_sh()` computes
+`~(~bitmask(max_cu_per_sh>>1) | CC | USER)`, so the fuse can only *reduce* the
+count below `max_cu_per_sh`, which comes from the GPU_INFO blob's
+`gc_num_cu_per_sh` (`amdgpu_device.c:2417`). With `max_cu_per_sh = 10` the fuse
+alone gives 24 and clearing it gives 40 — which is exactly what the community
+patch does (it writes **0** to `CC_GC_SHADER_ARRAY_CONFIG`, not a mask). The
+running module has `bc250_cc_write_mode=0`, so it never clears the fuse and the
+count stays at the harvested 24. See
+[`reference/linux-ground-truth/cu-masks.md`](reference/linux-ground-truth/cu-masks.md)
+for the formula, the patch, and the one thing still unexplained: our image reads
+`CC=0xfff80000` cold on every boot while a Linux boot reads `0xffe00000`, and
+stock amdgpu only ever *reads* that register. **Do not use the live CC value as a
+reference until the writer is identified.** Dispatch at 40 CU is still unmeasured.
 
 ## 0b. Memory model: the four numbers (verified 2026-12-09, from amdgpu source)
 
@@ -118,13 +127,60 @@ and the AQL-specific `CP_HQD_PQ_CONTROL` fields cannot be settled from the KIQ,
 which is a PM4 ring. A KFD *compute* queue would settle both; the only way to get
 one on this board is a Vulkan compute dispatch through RADV.
 
+### 2026-12-10, second round (offline: the board was down)
+
+The comparison was extended to the whole driver from source, and three things came
+out of it that the register diff alone could not show. All of them are written up
+with citations in [`reference/linux-ground-truth/`](reference/linux-ground-truth/)
+and folded into [`reference/bringup-sequence.md`](reference/bringup-sequence.md).
+
+1. **There is no MMIO submit path for a MEC queue.**
+   `gfx_v10_0_ring_set_wptr_compute()` writes a doorbell when
+   `ring->use_doorbell` and otherwise prints `"%s requires doorbell!"` and writes
+   **nothing**; the `CP_RB0_WPTR` fallback exists only for the GFX ring. Our
+   `amd_aql_submit` writes `CP_HQD_PQ_WPTR_LO` and expects the MEC to notice, which
+   nothing in amdgpu does. This upgrades "doorbell-less submit is unverified" to
+   "the kernel says it cannot work", and the doorbell-free alternative is the CP's
+   own wptr poller: `CP_HQD_PQ_WPTR_POLL_ADDR` +
+   `CP_PQ_WPTR_POLL_CNTL1 = queue mask` + `CP_PQ_WPTR_POLL_CNTL.EN`, with
+   `POLL_ACTIVE[30]` as a direct observation.
+2. **`RPTR_BLOCK_SIZE` is 5 in KFD's builder and 9 on the live queue.** Same
+   field, two kernel code paths (KFD user queue vs KMD ring). One constant, one
+   boot to test if the queue loads but never fetches.
+3. **The kernel brings GPUVM up before the CP microcode**, and we do the opposite:
+   our stages 6-8 point `CP_*_IC_BASE_LO/HI` at a GPU VA and only *then* (stage
+   10b/11) enable GPUVM context 0. amdgpu's IP block order (gmc, then gfx) makes
+   that impossible for the kernel. If the MEC misbehaves at stage 8, this is the
+   first suspect — and it also means "the MEC has no microcode" was never
+   established, only "the MEC register block did not answer".
+
+Also learned, and worth not re-deriving: the HQD window's **address fields do not
+read back** (`CP_MQD_BASE_ADDR == _HI == 0xf4`, `CP_HQD_PQ_BASE == 0` on a
+provably live queue), so a queue load must be validated from `ACTIVE`,
+`PQ_CONTROL`, `WPTR_LO`, `RPTR` and `CP_HQD_ERROR` — never from the base registers.
+And the invalidate ACK is **per-VMID and sticky** (`ack & (1 << vmid)`; the live
+`0x20` is another VMID's leftover), which is what made a second invalidate inside
+one bring-up short-circuit.
+
+The harness grew accordingly: `report.py` now merges both committed snapshots,
+checks 19 values (`EXPECT`), validates that `read_live.py`'s 55 HQD names cover the
+56-dword window with the one reserved hole (`--check-hqd-map`), and lists the 14
+registers that still have no live value with the exact umr command for each
+(`emulation/PENDING-CAPTURE.txt`). That list is the first thing to run when the
+board returns.
+
 ## 1. Evidence table
+
+Re-checked 2026-12-10: the four load-bearing claims (40 CU, BAR5, GC base, firmware
+versions) are re-verified by evidence class in
+[`reference/community-verification.md`](reference/community-verification.md), which
+also records what each remaining (R) would need to become (V).
 
 | # | Discovery | Author / project | Implementation | Requirements | Limitations | Verified | Reusable by LLM.ASM |
 |---|---|---|---|---|---|---|---|
-| 1 | 40 CU needs **two** registers, not one | duggasco (`bc250-40cu-unlock`) | `CC_GC_SHADER_ARRAY_CONFIG` (enumeration) **+** `SPI_PG_ENABLE_STATIC_WGP_MASK=0x1f` (dispatch gate) **+** `RLC_PG_ALWAYS_ON_WGP_MASK=0x1f`; kernel patch with `bc250_cc_write_mode` | patched `amdgpu`, reboot | needs UMR post-boot for SPI if driver does not set it; 1.61× at 1500 MHz (R) | (R) A/B/A by author; register offsets (V) by us | **Yes** — encode both registers in the bare-metal GPU init |
+| 1 | 40 CU needs **three** registers, and the patch *clears* CC rather than writing a mask | duggasco (`bc250-40cu-unlock`) | `CC_GC_SHADER_ARRAY_CONFIG = 0` (enumeration) **+** `SPI_PG_ENABLE_STATIC_WGP_MASK=0x1f` (dispatch gate) **+** `RLC_PG_ALWAYS_ON_WGP_MASK=0x1f`; kernel patch with `bc250_cc_write_mode`, applied inside `gfx_v10_0_get_cu_info()` | patched `amdgpu`, reboot | 1.61× at 1500 MHz (R); the live `CC` value is not a reliable reference (see §0) | (R) A/B/A by author; patch read line by line (S) 2026-12-10; register offsets + the fuse itself (V) by us | **Yes** — all three registers are in the bare-metal GPU init |
 | 2 | CC offset | duggasco | "GC offset 0x0226f" | — | — | (V by us) `0x1260+0x100f=0x226f` | Yes — `amd_regs.inc` |
-| 3 | Enumerated-count formula | Linux `gfx_v10_0.c` | `wgp_active = ~( ~bitmask(max_cu_per_sh>>1) \| (CC>>16) \| (USER>>16) )` | — | capped by `max_cu_per_sh` | (V) upstream source | Yes — implemented in `amd_mmio.asm` |
+| 3 | Enumerated-count formula | Linux `gfx_v10_0.c` | `wgp_active = ~( ~bitmask(max_cu_per_sh>>1) \| (CC>>16) \| (USER>>16) )` | — | capped by `max_cu_per_sh`, which comes from the GPU_INFO blob's `gc_num_cu_per_sh` (`amdgpu_device.c:2417`) — that is *why* a stock boot reports 24 | (S) upstream source, two functions read together 2026-12-10 | Yes — implemented in `amd_mmio.asm` with the part topology hardcoded (10 CU/SH, 4 arrays) |
 | 4 | 8-core CPU unlock + ACPI fix | GonzaloLombardi (`bc250-hub`), SMN `0x0115A870` via SMU Q3 mailbox | runtime SMN write / kernel patch | root | CPU-only | (V on board) 16 threads active; script on board uses SMN `0x0115A870` | Bare metal: SMN writes are possible from UEFI |
 | 5 | ROCm on gfx1013 needs 4 driver changes | akandr (`bc250-rocm`), GabriWar, anrp, VoodooMods | patched `amdgpu`: 40 CU (`bc250_cc_write_mode`), PASID flush via MMIO (`bc250_flush_pasid_kiq=0`), runlist flush on unmap/map (`bc250_flush_by_runlist=3`), 4 KiB SVM fragments (`bc250_sysmem_frag_max=0`, `_scope`) | Fedora 44 / 6.18+; `ttm.pages_limit=4194304`; `amdgpu.gpu_recovery=0` | GPU reset takes the host down; KFD 13.1 GiB limit; rare page fault wedges the queue | (R) extensively logged by author; (V) the board's module already carries these params | **Partly** — informs what hardware state must be programmed, but the driver is Linux-only, so bare metal must reproduce it |
 | 6 | SDMA firmware mismatch | GabriWar / akandr | use **navi12** SDMA microcode instead of the board's | — | — | (R) | Bare metal: choose the SDMA blob deliberately |
@@ -171,19 +227,34 @@ Bitfields: `GRBM_GFX_INDEX` instance[3:0]/SA[11:8]/SE[19:16] + broadcast strobes
 
 `cyan_skillfish2_me.bin`, `_pfp.bin`, `_ce.bin`, `_mec.bin` (and `_mec2` alias),
 `_rlc.bin`, `_sdma.bin`, `_sdma1.bin`. PSP (`psp_v11_0_8`) is already running
-(booted by platform firmware; 4 MiB TMR reserved). The bare-metal path must either
-use the PSP bootloader interface or the RLC autoload path (see upstream
-`gfx_v10_0.c`: `gfx_v10_0_rlc_backdoor_autoload_*`, `gfx_v10_0_cp_gfx_*`).
+(booted by platform firmware; 4 MiB TMR reserved at `0xf41f800000`).
+
+**Corrected (2026-12-10): there is no autoload path on this part.**
+`psp_v11_0_8` sets `autoload_supported = false` and its funcs table has no
+`init_microcode`, so no SOS is loaded, no TOC exists, and `AUTOLOAD_RLC` is never
+sent (`amdgpu_firmware_info`: `SOS feature version 0`, `TOC feature version 0`; a
+kprobe of `psp_cmd_submit_buf` shows `SETUP_TMR` + ten `LOAD_IP_FW` frames and
+nothing else). The `gfx_v10_0_rlc_backdoor_autoload_*` functions exist but are
+unreachable here. The path is the PSP's IP-firmware load — see
+[`reference/bringup-sequence.md`](reference/bringup-sequence.md).
 
 ## 5. Unresolved questions
 
-1. **Is the test board actually dispatching 40 CU?** (KFD says 24.) Needs a
-   measured test, e.g. a scaling sweep at 24 vs 40.
-2. Do we need `bc250_cc_write_mode=3` for enumeration, or can the bare-metal
-   driver set both registers directly (we believe yes — see evidence #1/#3)?
-3. Which init path is shortest from UEFI: PSP bootloader vs RLC autoload?
-4. Is SDMA usable at all on this board without the navi12 microcode?
-5. Exact GTT aperture the loader should expose to the GGUF streamer.
+1. **Does the unlocked register state actually dispatch 40 CU?** The enumeration
+   mechanism is now known (see §0), but no kernel of ours has ever run, so the
+   performance/behaviour of WGP 3..5 is unmeasured. One AQL kernel timed at 24 vs
+   40 CU settles it.
+2. Can the bare-metal driver get 40 CU without ever touching the driver-side
+   `max_cu_per_sh`? **Yes in principle**: our decode hardcodes the part topology
+   (10 CU/SH, 2 SE x 2 SH) and reads the fuse we cleared, so it reports 40 where
+   the kernel reports 24 (`amd_mmio.asm` + `test_cu_decode`, host-tested).
+   Unconfirmed on silicon because no queue has run.
+3. ~~Which init path is shortest from UEFI: PSP bootloader vs RLC autoload?~~
+   **Answered**: neither is an option — the PSP's `LOAD_IP_FW` is the only path.
+4. Is SDMA usable at all on this board without the navi12 microcode? Still open,
+   and now lower priority: our path needs no SDMA (copies are CPU-side).
+5. Exact GTT aperture the loader should expose to the GGUF streamer. Open; §0b
+   bounds it at "whatever we map", and Cycle E in the plan measures it.
 
 ## 8. MQD (AQL queue) build spec - offset-resolved, ready to implement
 
@@ -246,7 +317,16 @@ if AQL:
 ```
 
 so a 4096-byte AQL ring is `0x500 | 9 | ...AQL bits`. Note `RPTR_BLOCK_SIZE` is
-**5**, not 9 - an earlier note here had those two fields swapped.
+**5** for KFD's user AQL builder - an earlier note here had those two fields
+swapped.
+
+**Divergence with the live queue (2026-12-10).** The only live queue on this board
+is the PM4 KIQ ring, and it holds `RPTR_BLOCK_SIZE = 9`
+(`CP_HQD_PQ_CONTROL = 0xf030890a`), because the KMD path computes
+`order_base_2(4096/4) - 1 = 9` rather than KFD's hardcoded 5. Both are in the
+kernel; only one is in a live register dump. If the queue activates but never
+fetches, `RPTR_BLOCK_SIZE = 9` is a one-constant, one-boot test - see
+[`reference/linux-ground-truth/hqd-aql.md`](reference/linux-ground-truth/hqd-aql.md).
 
 **Write-pointer units (fixed 2026-12-09).** For an AQL queue the hardware write
 pointer counts **64-byte packets**, not dwords: KFD's `load_mqd` passes

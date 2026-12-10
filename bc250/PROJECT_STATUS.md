@@ -7,21 +7,35 @@ stands. Update it at every meaningful milestone and commit it.
 - **Milestone (2026-12-09):** the RLC runs loaded microcode from our own code with no
   OS. `RLC_CNTL[0]==1` and `RLC_GPM_STAT[22]==0` (`0x00b40016`), register-for-register
   the same as the working Linux GPU. Raw dumps: `reference/rlc-up-LLMR{1,3,5}.DAT`.
-  Bring-up now stops at stage `0x14` (GPUVM identity-map of the queue structures);
-  the CP enable passes. That `0x14` cause was found and fixed offline: a
-  diagnostic marker inside the map loop clobbered `rsi`/`rcx`, so the mapping got
-  a garbage VA. Unconfirmed on silicon.
+  Stage `0x14` (GPUVM identity-map of the queue structures) was fixed: a diagnostic
+  marker inside the map loop clobbered `rsi`/`rcx`, so the mapping got a garbage VA.
+  The bring-up now completes on silicon (marker `0xf000`).
 - **Live-reference emulation (2026-12-10):** `bc250/emulation/` captures the
   working GPU's queue state with `umr` and diffs it against the driver field by
-  field. Everything comparable matches, and it found two deviations that are now
-  fixed (PT-base `VALID` bit, per-VM `SH_MEM_BASES`) plus one latent CRC-in-the-
-  pointer bug in stages 6-8 that the host simulator caught. See `RESEARCH.md` §0c.
+  field. 19 values are checked; it found two deviations that are now fixed
+  (PT-base `VALID` bit, per-VM `SH_MEM_BASES`) plus one latent CRC-in-the-pointer
+  bug in stages 6-8 that the host simulator caught. See `RESEARCH.md` §0c.
+- **Register bible (2026-12-10, offline):** `bc250/reference/linux-ground-truth/`
+  documents every block the driver touches — name → BAR5 dword → live value → cold
+  value → what we write → the kernel statement that programs it — with the umr
+  commands that reproduce the capture. `tests/reg_offsets.py` now checks **141**
+  register facts (70 absolute offsets, 39 local offsets, 23 bitfields, 10 IP block
+  bases) against the AMD headers and the live IP discovery table, **0 mismatches**,
+  and fails on any define it cannot explain. That found and removed a bogus
+  `CP_HQD_ACTIVE` offset (`0x0e77`) and a `CP_MEC_RS64_CNTL` define for a register
+  gfx10 does not have.
 - **M2 gate state (2026-12-10):** the bring-up completes on silicon (marker
   `0xf000`). The M2 gate (one AQL kernel + readback) fails with a completion
-  timeout; the decisive evidence was that the MEC register block does not answer
-  under ME1 selection, i.e. the MEC has no microcode - PSP mode was skipping
-  stages 6-8 because `AUTOLOAD_RLC` never runs on this part. Stages 6-8 now run in
-  both modes.
+  timeout. Decisive evidence: the queue goes **ACTIVE** with our ring base and our
+  `PQ_CONTROL`, our `CP_HQD_PQ_WPTR_LO` write **lands**, and `CP_HQD_PQ_RPTR` stays
+  0 — the CP never fetched. The reference says why, in kernel source: a MEC ring
+  **requires a doorbell** (`gfx_v10_0_ring_set_wptr_compute()` writes nothing
+  without one), so our MMIO `CP_HQD_PQ_WPTR_LO` submit is not a mechanism amdgpu
+  has. The doorbell-free alternative is the CP's own wptr poller
+  (`CP_PQ_WPTR_POLL_CNTL`), which is the next cycle. Also open: `RPTR_BLOCK_SIZE`
+  (5 in KFD's builder, 9 on the live queue) and whether stages 6-8 should run at
+  all now that the PSP already loads the CP images. See
+  `reference/bringup-sequence.md`.
 - **Audit (2026-12-09, offline):** twelve defects found and fixed, including
   every MQD offset being 4 bytes low (the HQD window starts at 0x200, not 0x1FC),
   the AQL write pointer being written in dwords instead of 64-byte packets, the
@@ -35,9 +49,10 @@ stands. Update it at every meaningful milestone and commit it.
 
 **Acceptance gates:** see [`ACCEPTANCE.md`](ACCEPTANCE.md) (G1 UEFI/Ring0 boot, G2 full
 GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
-- **Last updated:** 2026-12-08
-- **Test board:** became unreachable at the end of the session (`No route to host`).
-  No boot-entry, reboot, voltage or BIOS change was made by this work; only files
+- **Last updated:** 2026-12-10
+- **Test board:** unreachable for this offline research session (`No route to host`),
+  as it was at the end of the 2026-12-09 session. No boot-entry, reboot, voltage or
+  BIOS change was made by this work; only files
   were copied into `/boot/efi/EFI/llm-asm-bc250/` (a spare directory, not a boot
   target). Re-check the board before any hardware run.
 
@@ -48,7 +63,7 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 | 1 | Audit upstream + read `PORTING_GPU.md` | ✅ done |
 | 2 | Hardware discovery + community research on the live board | ✅ done (see `RESEARCH.md`) |
 | 3 | Bare-metal GPU HAL + native ISA kernel pack | 🟡 in progress |
-| 4 | Bare-metal GPU init: PSP firmware → RLC → MEC → AQL | ❌ not started |
+| 4 | Bare-metal GPU init: PSP firmware → RLC → MEC → AQL | 🟡 PSP + RLC + CP enable + queue load all complete on silicon; the queue is never fetched (M2 gate) |
 | 5 | Bare-metal end-to-end inference (GGUF → tokens, no Linux) | ❌ not started |
 | 6 | 40 CU / 8 core exploitation, optimisation, benchmarks | ❌ not started |
 
@@ -62,7 +77,7 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
   absolute dword `0x226f` — matching the community tooling.
 - **Bare-metal GPU HAL** `00-engine/baremetal/drivers/amd_gfx1013/`:
   - `amd_regs.inc` — verified register map
-  - `amd_mmio.asm` — BAR0 MMIO, SOC15 `GRBM_GFX_INDEX` instance select, CU/WGP decode
+  - `amd_mmio.asm` — BAR5 MMIO, SOC15 `GRBM_GFX_INDEX`/`GRBM_GFX_CNTL` instance select, CU/WGP decode
   - `amd_gpuvm.asm` — gfx10 4-level GPUVM page-table builder + walker
   - `amd_hal.asm` — the 8-function HAL contract, HSA AQL packet builder,
     GTT/coherent bump allocator, DMA memcpy, telemetry; NVIDIA-RM HUD shims
@@ -146,16 +161,23 @@ GPU inference, G3 1280x800 TUI, G4 memory budget are the initial gates).
 
 ## Incomplete / not working
 
-- **PSP/RLC init, MEC HQD queues, AQL queue enable (Phase 4).** The CP ucode
-  *load primitive* exists, but the RLC start / clear-state / queue chain does not. `driver_init_hw`
-  intentionally returns 0 after Phase-3 stages. **No GPU kernel has executed on BC-250 silicon.**
+- **The queue is never fetched (Phase 4, M2 gate).** Everything up to and including
+  the HQD load works on silicon: PSP GPCOM path, ten `LOAD_IP_FW` frames, RLC on
+  loaded microcode, CP enable, GPUVM map + attach, `CP_HQD_ACTIVE=1` with our ring
+  base. `CP_HQD_PQ_RPTR` stays 0, so no packet is consumed and **no GPU kernel has
+  executed on BC-250 silicon.** Next: the wptr poller or a real doorbell
+  (`reference/bringup-sequence.md` §8).
 - **Full AMD `BOOTX64.EFI`** is not buildable: the loader's `build/manifest.inc`,
   `build/ga102_blobs.inc` and the ISO packer are NVIDIA-specific. Needs a
   target-generalised firmware/asset staging step (see `TODO.md`).
 - **Kernel coverage:** only 3 of the required decode kernels exist; `gemv_q8_0`,
   `rmsnorm`, `embed`, `rope`, `attn`, `q4_k` are TODO.
-- **CU unlock state on the test board is ambiguous** (KFD reports 24 CU;
-  `SPI_PG_ENABLE_STATIC_WGP_MASK` = 0x1f) — an outstanding hardware experiment.
+- **CU unlock: mechanism known, dispatch unmeasured.** The board is fused to 24 CU
+  (`CC=0xfff80000` cold) and stock amdgpu enumerates from that fuse, which is why
+  KFD says 24 while the masks say 40. One anomaly is open: a Linux boot reads
+  `CC=0xffe00000` although nothing in stock amdgpu writes it
+  (`reference/linux-ground-truth/cu-masks.md`). Whether the extra 16 CUs execute is
+  unmeasured — it needs one AQL kernel, i.e. it is behind the M2 gate.
 - **`tui_hud.inc` temperature/P-state** still routes through NVIDIA RM paths;
   the AMD shims make it assemble but the HUD is not yet wired to
   `driver_query_telemetry`.
