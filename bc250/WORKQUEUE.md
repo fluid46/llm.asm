@@ -188,7 +188,7 @@ on the packet queue we are trying to wake. Recorded in
       and `amd_m2_dump_hqd`; the chosen slot is packed into the final boot-marker
       payload (`amd_boot_marker_val`) so a cycle reports which slot it used. Nothing
       deployed or booted.
-- [ ] D. Stage `cyan_skillfish2_mec2.bin` alongside the other blobs and send the two
+- [x] D. Stage `cyan_skillfish2_mec2.bin` alongside the other blobs and send the two
       missing `LOAD_IP_FW` frames (CP_MEC2 + MEC2_JT), matching kernel order.
       (mec2 staging: not part of this cycle; host-only work, no board.)
 - [x] E. Done for A-C: recorded as candidate 6 in

@@ -104,3 +104,33 @@ wanted its own pipe set.
 driver runs stages 6-8 anyway (they were enabled when the MEC block appeared dead).
 That is harmless if the writes land in the same place, but it is *not* what the
 kernel does — see `../bringup-sequence.md` §"stages 6-8" for the open question.
+
+## `mec2.bin` is not a missing image (workqueue item D, 2026-12-10)
+
+Pulled `cyan_skillfish2_mec2.bin` off the board (`/lib/firmware/amdgpu/…zst`) and
+compared:
+
+```
+01a5687ad3997ead6fc090aee2ff76df  cyan_skillfish2_mec2.bin   (268592 bytes)
+01a5687ad3997ead6fc090aee2ff76df  cyan_skillfish2_mec.bin    (268592 bytes)
+```
+
+**Byte-identical.** That matches the upstream fallback patch the community research
+found: on this part MEC2's image is MEC's image. So the gap is not a missing blob —
+staging `mec2.bin` separately would send the same 262 KB twice to no effect.
+
+The real gap is **two missing `LOAD_IP_FW` frames**. Our stage sends 8; the kernel
+sends 10:
+
+| ours (from the PSPSIM trace) | type | kernel extra |
+|---|---|---|
+| SDMA0 `0x09`, SDMA1 `0x0a`, CE `0x03`, PFP `0x02`, ME `0x01`, MEC `0x04`, MEC_ME1 `0x05`, RLC_G `0x08` | | **CP_MEC2**, **MEC2_JT** |
+
+Whether those two matter for a MEC1 compute queue is unproven — the pointer is there
+in the kernel order and costs two frames — but the type constants must be pinned from
+`amdgpu_psp.h` rather than inferred. The observed values are contiguous (`0x04/0x05`
+for MEC/MEC_ME1), which *suggests* `0x06/0x07`, and that is exactly the kind of
+suggestion that has cost cycles before: do not encode it without the header.
+
+Blob saved to `/home/dan/dev/bc250-community/fw/cyan_skillfish2_mec2.bin` for the
+record even though it duplicates mec.
