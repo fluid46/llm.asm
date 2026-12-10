@@ -1,5 +1,44 @@
 # Hardware cycle log — BC-250
 
+## Recovery first (rule added 2026-12-10, after the last power cycle was spent)
+
+**No GPU image is deployed until the board can get itself back.** The old
+arrangement was assumptions, not a mechanism: a watchdog that had never been
+observed to fire, and a boot fallback that only worked if the payload rewrote
+Limine's remembered-entry variable before its first GPU access. Die before that
+write — or have it fail silently, which it can, since efivarfs entries may be
+immutable and the cycle tool strips that flag while the image does not — and every
+boot runs the image again. A deterministic early fault then loops until someone
+picks an entry by hand. That is a power cycle produced by the safety net.
+
+Order of operations, and each step is verified before the next:
+
+1. `bc250-cycle.sh safe-default on` — `remember_last_entry: no`,
+   `LoaderEntryDefault = Linux-no-amdgpu`. Recovery becomes a property of the
+   bootloader config, not of the payload. Confirm with a reboot: it must land on
+   the amdgpu-free entry, and *stay* there on a second reboot.
+2. `bc250-tco-test.sh` — panics with `kernel.panic` as a backstop, so the test
+   cannot itself cost a power cycle. Returns in ~the watchdog timeout if the FCH
+   TCO fired, ~the panic timeout if it did not. Only the first answer makes a
+   hard hang recoverable.
+3. `\LLMTCO` cycle — arms the watchdog for 60 s and records the read-back of
+   `WDT_CONTROL`/`WDT_COUNT` as marker payloads (0xE0B, 0xE0C), then disarms. No
+   spin, no GPU: it answers "are our writes what arms it", which the Linux test
+   cannot.
+4. `bc250-preflight.sh` must print PASS. `bc250-deploy.sh` refuses otherwise.
+5. `bc250-guard.service` re-asserts 1 and 3 on every boot and salvages the
+   previous boot's evidence.
+
+Why the guard matters as much as the default: a one-shot that survives into Linux
+means Limine did not consume it, and that is the loop; a regenerated `limine.conf`
+can quietly restore an amdgpu default and turn the fallback back into the thing
+that hangs.
+
+The logic is tested offline (`bc250/tools/test-recovery.sh`, 10 fixtures). It
+earned that: the first version of the amdgpu check only required a blacklist *if
+the cmdline mentioned amdgpu*, so an entry named `Linux-no-amdgpu` that said
+nothing about amdgpu at all passed — the exact case where the name lies.
+
 One entry per hardware boot of the bare-metal image: what changed, what the board
 said, what it means. Newest last. Marker codes are decoded by
 `bc250-cycle.sh status`; the full map is in `BRINGUP_RUNBOOK.md`.
