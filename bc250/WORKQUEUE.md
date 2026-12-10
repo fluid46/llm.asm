@@ -70,7 +70,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
       crux of "described but not scheduled".
 - [ ] 9. Write the rung-2 plan: after M2 passes, compare `k_gemv_q8_0` GPU output
       against a CPU reference. Define the test, the tolerance, the harness.
-- [ ] 10. Review the five kernels in `00-engine/kernels/gfx1013` for gfx1013
+- [x] 10. Review the five kernels in `00-engine/kernels/gfx1013` for gfx1013
       correctness (implicit vcc, no SGPR src1 in VOPC, V_DOT4 for int8). Report any
       suspect instruction.
 - [x] 11. Update `HARDWARE_LOG.md` and `PROJECT_STATUS.md` with the oracle findings
