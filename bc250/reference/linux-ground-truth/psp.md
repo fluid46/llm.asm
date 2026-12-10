@@ -134,3 +134,39 @@ suggestion that has cost cycles before: do not encode it without the header.
 
 Blob saved to `/home/dan/dev/bc250-community/fw/cyan_skillfish2_mec2.bin` for the
 record even though it duplicates mec.
+
+## `psp_gfx_fw_type` pinned from the header (workqueue item G, 2026-12-10)
+
+Source: `drivers/gpu/drm/amd/amdgpu/psp_gfx_if.h`, `enum psp_gfx_fw_type`.
+
+```
+GFX_FW_TYPE_NONE       = 0
+GFX_FW_TYPE_CP_ME      = 1    /* CP-ME              VG + RV */
+GFX_FW_TYPE_CP_PFP     = 2    /* CP-PFP             VG + RV */
+GFX_FW_TYPE_CP_CE      = 3    /* CP-CE              VG + RV */
+GFX_FW_TYPE_CP_MEC     = 4    /* CP-MEC FW          VG + RV */
+GFX_FW_TYPE_CP_MEC_ME1 = 5    /* CP-MEC Jump Table 1 VG + RV */
+GFX_FW_TYPE_CP_MEC_ME2 = 6    /* CP-MEC Jump Table 2 VG ONLY */
+GFX_FW_TYPE_RLC_V      = 7    /* RLC-V              VG */
+GFX_FW_TYPE_RLC_G      = 8    /* RLC-G              VG + RV */
+GFX_FW_TYPE_SDMA0      = 9    /* SDMA0              VG + RV */
+GFX_FW_TYPE_SDMA1      = 10   /* SDMA1              VG */
+```
+
+Three consequences, and two of them contradict what the work queue assumed:
+
+1. **There is no `CP_MEC2` firmware type at all.** The MEC2 *hardware* exists and
+   `CP_MEC_CNTL` has `MEC_ME2_HALT` bits, but the PSP has no "load MEC2 microcode"
+   type. So "we are missing CP_MEC2 + MEC2_JT, two frames" is wrong in its naming.
+   Our `AMD_PSP_FW_MEC_ME1 = 5` is `CP_MEC_ME1` = MEC jump table 1 - correct as sent.
+2. **`CP_MEC_ME2 = 6` is annotated VG only** (Vega), i.e. not a Navi/gfx10 type.
+   Sending it on gfx1013 would be inventing a frame the kernel's own comment says is
+   for Vega. The enum therefore does *not* justify adding it.
+3. Our type map already matches the enum exactly: `0x01..0x05`, `0x08`, `0x09`,
+   `0x0a`. Nothing is misnumbered.
+
+So the "8 frames where the kernel sends 10" premise needs to be re-derived from the
+actual gfx10 PSP load path rather than assumed; the enum gives no support for adding
+frames. Leave the stage alone until that is settled - two extra frames is cheap, but
+sending a Vega-only type to a Navi part is exactly the kind of invented write that has
+cost cycles.
