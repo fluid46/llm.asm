@@ -159,13 +159,60 @@ This is also why KFD's `kgd_hqd_load` never writes `CP_PQ_WPTR_POLL_CNTL.EN` and
 `set_wptr_compute` can simply write a doorbell: in amdgpu, `map_queues` has already
 run. We reproduced the load and skipped the mapping.
 
-## Consequence for the port
+## ~~Consequence: the port needs a KIQ~~ — WITHDRAWN, that was wrong
 
-The M2 gate needs a **KIQ**: kernel compute ring 0 on ME1/pipe0/queue0, driven by
-PM4 packets, with one `MAP_QUEUES` for the user queue. `gfx_v10_0_kiq_init_queue()`
-is the reference: `kiq_setting` (GRBM_GFX_INDEX routing), MQD build, `MAP_QUEUES`
-for the KIQ itself with `ENGINE_SEL(1)`, then the ring base/control and a doorbell.
+The first version of this section concluded the port needs a KIQ and a
+`MAP_QUEUES`. That does not survive reading `gfx_v10_0_kiq_init_queue()`
+(gfx_v10_0.c:7151-7185):
 
-Both hypotheses are now closed by measurement: the poller is off on a working system
-(`CP_PQ_WPTR_POLL_CNTL = 0`, `_CNTL1 = 0`), and the doorbell alone does not wake a
-queue that the MEC has never been told about.
+```c
+gfx_v10_0_kiq_setting(ring);
+...
+nv_grbm_select(adev, ring->me, ring->pipe, ring->queue, 0);
+amdgpu_ring_init_mqd(ring);
+gfx_v10_0_kiq_init_register(ring);      // direct HQD register writes
+nv_grbm_select(adev, 0, 0, 0, 0);
+```
+
+No `MAP_QUEUES` anywhere. amdgpu's own MEC compute queue is brought up exactly the
+way ours is — MQD plus direct HQD writes plus a doorbell — and it does not need to
+map itself in order to work. `MAP_QUEUES` belongs to the KFD *user queue* path under
+hardware scheduling, where the MEC scheduler hands out queue slots; that is optional
+here.
+
+So `MAP_QUEUES` is not established as the missing piece, and building a KIQ would be
+a large detour that probably fixes nothing. **The cause of `PQ_RPTR = 0` is still
+open.**
+
+## What differs between our queue and a working one (next, and cheap)
+
+`gfx_v10_0_kiq_init_queue` is the closest working example to ours — same kind of
+queue, same mechanism, no KFD. Diffing it against `amd_hqd_load` is a source task
+with no hardware cost, and it is the technique that has found every real bug so far.
+Concrete differences already visible:
+
+1. **`gfx_v10_0_kiq_setting()` writes `RLC_CP_SCHEDULERS`** (gfx_v10_0.c:6750):
+
+   ```c
+   tmp = RREG32(RLC_CP_SCHEDULERS);
+   tmp &= 0xffffff00;
+   tmp |= (ring->me << 5) | (ring->pipe << 3) | (ring->queue);
+   WREG32(RLC_CP_SCHEDULERS, tmp | 0x80);
+   ```
+
+   "Tell RLC which is KIQ queue" — ME/pipe/queue routing plus an enable bit. We
+   have never written this register. Whether a non-KIQ queue needs its own slot is
+   exactly the question to settle from source.
+2. **`amdgpu_ring_init_mqd`** — the MQD builder for a *working* queue. Field-by-field
+   against `amd_aql.asm` (we have checked it against `kfd_mqd_v10.c`, not against
+   this one; the PM4/AQL differences are legitimate, any others are not).
+3. **The EOP fetcher strobe**: `kiq_init_register` does *not* strobe
+   `CP_HQD_EOP_RPTR.INIT_FETCHER`; `kgd_hqd_load` (KFD user queue) does. We adopted
+   the KFD form. If the kernel-queue form is the right one for us, the strobe is not
+   merely useless, it may be what wedges.
+4. **MEC HPD/EOP** — `gfx_v10_0_mec_init` gives the MEC its own EOP buffer; our MQD
+   points `EOP_BASE` somewhere of our own choosing.
+
+Closed by measurement so far: the poller is off on a working system
+(`CP_PQ_WPTR_POLL_CNTL = 0`, `_CNTL1 = 0`), and a doorbell alone does not wake a
+queue that is not being scheduled.
