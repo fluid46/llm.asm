@@ -45,6 +45,23 @@ stands. Update it at every meaningful milestone and commit it.
   value (`0x08084509`, which live silicon also reported) plus `IB_CONTROL` and
   `EOP_CONTROL`. Whether stages 6-8 should run is now a flag (`\LLMCPUCODE`,
   default off, matching the kernel's PSP-mode behaviour).
+- **MEC scheduling theory (2026-12-10, host-only):** the queue is described correctly
+  and never scheduled. Three changes now sit behind flags, host-tested, un-deployed:
+  `\LLMDEQUEUE` (dequeue from the MEC before loading - amdgpu-wddm M44/M58 says the MEC
+  keeps a queue's fetch state *outside* `CP_HQD_*` across a halt, and our slot is the
+  one Linux's KFD queues last programmed), `\LLMSLOT` (use ME1/pipe0/queue1 instead of
+  queue0 for the same reason), and `\LLMQOS` (the six QOS/switch bits the working queue
+  has, incl. `PQ_SWITCH_QOS_EN`). See `plans/2026-12-10-m2-scheduling-plan.md`.
+- **Closed by measurement, 2026-12-10:** the wptr poller is off on a working system
+  (`CP_PQ_WPTR_POLL_CNTL = 0`, `_CNTL1 = 0`); a doorbell alone does not wake a queue;
+  the MEC does **not** need `MAP_QUEUES`/a KIQ first (amdgpu's own KCQ is brought up
+  with direct HQD writes, `gfx_v10_0_kiq_init_queue()`); `RPTR_BLOCK_SIZE` stays 5 (9 is
+  the kernel-PM4 formula); `mec2.bin` is byte-identical to `mec.bin` and there is no
+  `CP_MEC2` firmware type at all (`psp_gfx_if.h`).
+- **AQL packet audited against the HSA spec (2026-12-10):** two real defects fixed -
+  `setup` was 3 (dimensions) where a 1-D dispatch wants 1, and `reserved0` was left
+  unwritten. Both are correctness, not the cause of the no-fetch: fetching never
+  happened, so the packet was never read. `reference/aql-packet.md`.
 - **Recovery gates (2026-12-10, offline):** the last power cycle was spent, so the
   rule is now **no GPU image is deployed until the board can recover itself**, and
   that is checked mechanically rather than remembered. `bc250-cycle.sh safe-default

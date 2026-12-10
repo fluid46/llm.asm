@@ -49,7 +49,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
       `kiq_setting()` form for our queue, then read it back and record it as a
       synthetic dump fact (`0xF0005`). Host-test the encoding. Do NOT deploy or
       boot it.
-- [ ] 4. Do the same read-back for `CP_PQ_STATUS` after setting
+- [x] 4. Do the same read-back for `CP_PQ_STATUS` after setting
       `DOORBELL_UPDATED_EN`, so the next cycle can prove whether a doorbell lands.
       Already partly done — verify the encoding and host test it.
 - [x] 5. Compare `CP_HQD_PERSISTENT_STATE`: live `0x0be05301` vs ours. Decode both
@@ -73,7 +73,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [ ] 10. Review the five kernels in `00-engine/kernels/gfx1013` for gfx1013
       correctness (implicit vcc, no SGPR src1 in VOPC, V_DOT4 for int8). Report any
       suspect instruction.
-- [ ] 11. Update `HARDWARE_LOG.md` and `PROJECT_STATUS.md` with the oracle findings
+- [x] 11. Update `HARDWARE_LOG.md` and `PROJECT_STATUS.md` with the oracle findings
       and the TCO negative result.
 - [ ] 12. When the queue is empty: re-read the plan, add more host-only analysis.
       Never idle, never boot.
