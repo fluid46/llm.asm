@@ -40,11 +40,12 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [x] 1b. DONE: four scheduler slots, one per byte, each `enable|me|pipe|queue`.
       Live: slot0 = me2/pipe1/q0 enabled, slot1 = me2/pipe0/q0 enabled, slots 2-3
       disabled. Recorded in reference/linux-ground-truth/hqd-aql.md.
-- [ ] 2. Decide what our driver should write, and for which ME/pipe/queue. Our
+- [x] 2. Decide what our driver should write, and for which ME/pipe/queue. Our
       queue is loaded at ME1/pipe0/queue0 (`amd_hqd_select 1 0 0 0`), while the
       working KIQ is me=2/pipe=1/queue=0. Determine whether we are even on the same
       slot the RLC was told about. **This may be the actual bug: a slot mismatch.**
-- [ ] 3. Implement a `\LLMSCHED` flag: write `RLC_CP_SCHEDULERS` in the
+- [ ] 3. Implement a `\LLMSCHED` flag **(blocked on the read-back below; do not
+      implement before it - see item 2's decision)**:: write `RLC_CP_SCHEDULERS` in the
       `kiq_setting()` form for our queue, then read it back and record it as a
       synthetic dump fact (`0xF0005`). Host-test the encoding. Do NOT deploy or
       boot it.
@@ -166,6 +167,12 @@ on the packet queue we are trying to wake. Recorded in
 - [x] F. Implement the live-equivalent `CP_HQD_PERSISTENT_STATE` (add the six QOS
       bits) behind `\LLMQOS`, host-test the constant, and fold it into the same cycle
       as the dequeue fix. Do not deploy.
+
+- [ ] I. **Read `RLC_CP_SCHEDULERS` on our own image** (it is already in the dump
+      table as `0xecaa`). Zero means the RLC was told about no queue and a scheduler
+      slot write is justified; non-zero means firmware programmed it and candidate 1
+      dies. This is the cheap observation that unblocks item 3, and it needs the
+      next supervised cycle rather than host work.
 
 ### New items, ahead of the old queue
 

@@ -39,7 +39,20 @@ blocks the gate, then cycles with a decision tree.
 
 Each is a way a queue that is *described* fails to be *scheduled*.
 
-1. **`RLC_CP_SCHEDULERS` is never written.** **[V] measured on the working GPU:
+1. **`RLC_CP_SCHEDULERS` is never written.** **[V] decision (workqueue item 2):** we
+   cannot choose its value offline, and should not guess. What is known: the register
+   holds four scheduler slots; the working GPU enables slot0 = me2/pipe1/q0 and slot1 =
+   me2/pipe0/q0, both on me=2; our queue loads at ME1/pipe0/{queue0 default, queue1
+   with `\LLMSLOT`}. Whether our ME numbering corresponds to the RLC's me=2 is exactly
+   the unresolved question (umr's `--sbank` base vs `ring->me = mec+1`), and guessing it
+   would be the same mistake as the double-counted GC base.
+   **What settles it is already in the build:** `RLC_CP_SCHEDULERS` was added to the
+   register dump, so the next cycle reads *our* image's value after bring-up. If it is
+   zero, the RLC was never told about any queue and writing a slot is justified; if it
+   is non-zero, the firmware already programmed it and this candidate dies. That
+   observation costs nothing and must precede any `\LLMSCHED` write.
+
+   Original note: **[V] measured on the working GPU:
    `0x5850c0c8`** — enable(bit 7) | me=2 | pipe=1 | queue=0, exactly the encoding
    `kiq_setting()` writes. Not zero, and never touched by us. Promoted to the top
    candidate. **[V]** `gfx_v10_0_kiq_setting()`
