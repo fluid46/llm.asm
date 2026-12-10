@@ -2286,6 +2286,25 @@ test_doorbell:
     cmp ecx, 16
     jne .fail
 
+    ; --- CP_HQD_ERROR must be captured BEFORE the block copy stamps it ---
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_ERROR
+    mov dword [rbx+rax*4], 0xdeadbeef
+    mov eax, AMD_GCVM_INVALIDATE_ENG0_ACK
+    mov dword [rbx+rax*4], 1
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov dword [amd_dbg_n], 0
+    mov dword [amd_wptrsync_on], 1
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]
+    xor esi, esi
+    xor edx, edx
+    call amd_hqd_load
+    cmp dword [amd_dbg_words+20], 0xdeadbeef
+    jne .fail
+    cmp dword [amd_dbg_n], 6
+    jb .fail
+
     ; --- \LLMWPTRSYNC: reconcile WPTR with the queue's LIVE rptr, before the block
     ; copy overwrites it. Queue 4 KiB -> QUEUE_SIZE 9 -> queue_size 1024; plant
     ; rptr=0x300 so kfd's formula must produce the next queue boundary, not 0.

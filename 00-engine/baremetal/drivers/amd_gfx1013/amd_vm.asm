@@ -35,6 +35,7 @@
 %define AMD_CP_HQD_PQ_WPTR_HI       (AMD_GC_BASE_DW + 0x1fe0)
 %define AMD_CP_HQD_PQ_RPTR          (AMD_GC_BASE_DW + 0x1fb3)
 %define AMD_CP_HQD_PQ_WPTR_LO       (AMD_GC_BASE_DW + 0x1fdf)
+%define AMD_CP_HQD_ERROR            (AMD_GC_BASE_DW + 0x1fdc)
 %define AMD_HQD_BLOCK_REGS          56          ; 0x1fe0 - 0x1fa9 + 1
 ; CP_HQD_ACTIVE sits inside that window; it is written last, not in order.
 %define AMD_HQD_ACTIVE_IDX          2           ; 0x1fab - 0x1fa9
@@ -419,6 +420,16 @@ api amd_hqd_load
     mov edi, AMD_CP_HQD_PQ_RPTR
     call amd_rreg32
     mov [amd_hqd_live_rptr], eax
+    ; CP_HQD_ERROR is index 51 of the same window, so the block copy stamps the MQD's
+    ; zero over it. Capture the CP's own verdict here, before that happens - otherwise
+    ; every "CP_HQD_ERROR=0, no fault" reading is our own value (see
+    ; reference/hqd-window-audit.md).
+    mov edi, AMD_CP_HQD_ERROR
+    call amd_rreg32
+    mov [amd_dbg_words+20], eax
+    cmp dword [amd_dbg_n], 6
+    jae .rptr_done
+    mov dword [amd_dbg_n], 6
     jmp .rptr_done
 .no_rptr_read:
     mov dword [amd_hqd_live_rptr], 0

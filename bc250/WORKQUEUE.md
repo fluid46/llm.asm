@@ -245,8 +245,18 @@ stale RPTR value must not live in `edx` across the call (the current code keeps 
 
 ## ~07:00Z: new item from the HQD window audit
 
-- [ ] K. Capture `CP_HQD_ERROR` (idx 51) **before** the block copy, alongside
+- [x] K. Capture `CP_HQD_ERROR` (idx 51) **before** the block copy, alongside
       `amd_hqd_live_rptr`, and record it as a dump fact. It is inside the 56-dword
       window, so the copy stamps it with the MQD's zero and every "CP_HQD_ERROR=0, no
       fault reported" claim so far was reading our own value. Host-test that the
       captured value is the pre-copy one. See reference/hqd-window-audit.md.
+
+### Item K done
+
+`CP_HQD_ERROR` is now read **before** the block copy (next to `amd_hqd_live_rptr`) and
+stored as dump fact `0xF0005`, with `amd_dbg_n` raised to 6 so it is emitted. Host test
+plants `0xdeadbeef` in the register and asserts the captured fact is that value, not the
+MQD's zero - i.e. it proves the read happens pre-copy.
+
+Consequence for the next cycle: `\LLMR0.DAT` `0xF0005` will finally show the CP's own
+verdict on why a queue failed, which no previous cycle has actually measured.
