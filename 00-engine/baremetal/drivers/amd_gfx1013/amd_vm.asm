@@ -306,6 +306,80 @@ api amd_hqd_deselect
     ret
 
 ; ----------------------------------------------------------------------------
+; Bounded poll for the dequeue handshake: one register read per iteration,
+; so a queue whose MEC never answers cannot hang the cycle. Mirrors the
+; amdgpu-wddm handshake, which bounds by adev->usec_timeout at 1 us per iteration.
+%define AMD_DEQUEUE_POLL_ITERS                50000
+
+; amd_hqd_dequeue() -> eax = 1 dequeued / 0 timeout (MEC never answered)
+;
+; Take the selected queue back from the MEC while it still runs, before
+; amd_hqd_load reprograms it. Call with the queue selected - amd_hqd_select()
+; with the same ME/pipe/queue/vmid the load will use - because CP_HQD_* are a
+; per-queue register file: under any other selection the dequeue write lands on
+; another queue and ours keeps fetching.
+;
+; Handshake, upstream's own (kgd_hqd_destroy, amdgpu_amdkfd_gfx_v10.c:606-619;
+; gfx_v10_0_kiq_init_register()'s active branch, gfx_v10_0.c:7031-7041), taken
+; into the WDDM driver as bc250_kiq_dequeue() (driver/shim/bc250_gfx.c) and
+; called there between the client-queue unmap and the MEC halt, while the
+; engine can still answer:
+;
+;   1. CP_HQD_DEQUEUE_REQUEST = 1   (DRAIN_PIPE, bit 0)
+;   2. poll CP_HQD_ACTIVE bit 0 until the MEC clears it - BOUNDED, so a queue
+;      whose MEC never answers cannot hang the cycle
+;   3. CP_HQD_DEQUEUE_REQUEST = 0   (restore; a left-over request would sit
+;      pending at the next activation)
+;
+; Why: amdgpu-wddm M44/M58 - the MEC keeps a queue's fetch state outside the
+; CP_HQD_* registers across a halt. Writing CP_HQD_ACTIVE = 0 under halt does
+; not take the queue down; on un-halt the engine resumes fetching the old ring
+; (measured: a UTCL2 VMID 0 fault at the first bring-up's ring address after a
+; second bring-up at a new address). Only the dequeue request, served by a
+; running MEC, clears that copy. Our slot (ME1/pipe0/queue0 by default) is
+; exactly the slot amdgpu's KFD queues last used, so on a warm boot the queue
+; must be dequeued before it is loaded. Gated by \LLMDEQUEUE and called from
+; amd_aql_setup immediately before amd_hqd_load. (bc250/reference/mec-dequeue.md)
+; ----------------------------------------------------------------------------
+api amd_hqd_dequeue
+    mov edi, 0x8E6                   ; marker: about to dequeue the selected queue
+    call amd_boot_marker
+    ; Already inactive? Nothing dequeued - success, write nothing.
+    mov edi, AMD_CP_HQD_ACTIVE
+    call amd_rreg32
+    test eax, 1
+    jz .ret_ok            ; never active: nothing to dequeue, write nothing
+    ; Drain the pipe: request the dequeue, then wait for the MEC to clear ACTIVE.
+    mov esi, 1
+    mov edi, AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    call amd_wreg32
+    mov ecx, AMD_DEQUEUE_POLL_ITERS
+.poll:
+    mov edi, AMD_CP_HQD_ACTIVE
+    call amd_rreg32
+    test eax, 1
+    jz .done              ; MEC cleared ACTIVE: dequeue accepted
+    pause
+    dec ecx
+    jnz .poll
+    ; Timeout: restore the request register and report failure. The caller
+    ; still runs amd_hqd_load afterwards; the timeout is recorded, not fatal.
+    xor esi, esi
+    mov edi, AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    call amd_wreg32
+    xor eax, eax
+    ret
+.done:
+    xor esi, esi
+    mov edi, AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    call amd_wreg32
+    mov eax, 1
+    ret
+.ret_ok:
+    mov eax, 1
+    ret
+
+; ----------------------------------------------------------------------------
 ; amd_hqd_load(rdi = HQD block cpu ptr, rsi = queue mask, edx = doorbell_en) -> eax = 1
 ; Port of kgd_hqd_load (amdgpu_amdkfd_gfx_v10.c): copy the 56-register HQD block
 ; (CP_MQD_BASE_ADDR .. CP_HQD_PQ_WPTR_HI) from the MQD, then enable the doorbell
@@ -324,11 +398,14 @@ api amd_hqd_load
     mov r12, rdi                     ; HQD block cpu ptr
     mov r13d, esi                    ; queue mask
     mov r14d, edx                    ; doorbell_en
-    ; select the HQD this block belongs to (MEC1, pipe 0, queue 0, vmid 0)
-    mov edi, 1
-    xor esi, esi
-    xor edx, edx
-    xor ecx, ecx
+    ; select the HQD this block belongs to: the configured slot
+    ; (ME/pipe/queue/vmid - default MEC1/pipe0/queue0/vmid0; \LLMSLOT selects
+    ; MEC1/pipe0/queue1/vmid0). The dequeue handshake ahead of the load uses
+    ; the same selection - see amd_hqd_dequeue.
+    mov edi, [amd_hqd_sel_meid]
+    mov esi, [amd_hqd_sel_pipe]
+    mov edx, [amd_hqd_sel_queue]
+    mov ecx, [amd_hqd_sel_vmid]
     call amd_hqd_select
     mov r15d, AMD_CP_MQD_BASE_ADDR
     xor ebx, ebx

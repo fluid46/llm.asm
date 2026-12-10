@@ -10,6 +10,25 @@
 %include "drivers/amd_gfx1013/amd_regs.inc"
 %include "drivers/amd_gfx1013/pci_ids.inc"
 
+; --- Queue slot: which ME/pipe/queue/vmid our AQL queue is loaded onto -----
+; GRBM_GFX_CNTL fields: MEID[3:2] PIPEID[1:0] VMID[7:4] QUEUEID[15:8].
+; Default slot: ME1/pipe0/queue0/vmid0 - exactly the slot amdgpu's KFD compute
+; queues were last programmed on under Linux (bc250/reference/community-research-2026-12-10.md,
+; fact M40), so a warm boot finds MEC fetch state there
+; (bc250/reference/mec-dequeue.md, amdgpu-wddm M44/M58). `\LLMSLOT` on the ESP
+; switches to the alternate slot below (ME1/pipe0/queue1/vmid0 - same pipe/ME,
+; a queue a cold Linux boot did not program). Kept here, the one place the slot
+; is interpreted, so the values stay explicit and greppable. The chosen slot is
+; packed into the final boot-marker payload so a cycle reports which slot it used.
+%define AMD_HQD_SLOT_DEFAULT_MEID             1
+%define AMD_HQD_SLOT_DEFAULT_PIPE             0
+%define AMD_HQD_SLOT_DEFAULT_QUEUE            0
+%define AMD_HQD_SLOT_DEFAULT_VMID             0
+%define AMD_HQD_SLOT_ALT_MEID                 1
+%define AMD_HQD_SLOT_ALT_PIPE                 0
+%define AMD_HQD_SLOT_ALT_QUEUE                1
+%define AMD_HQD_SLOT_ALT_VMID                 0
+
 ; rdi = label, rsi = value -> print "label0xVALUE"
 amd_field_reg:
     push rsi
@@ -921,6 +940,55 @@ api amd_early_init
     shr rax, 32
     mov [amd_dbg_words+4], eax
 .nodoorbell:
+    ; \LLMDEQUEUE = dequeue the selected queue from the MEC before amd_hqd_load
+    ; (CP_HQD_DEQUEUE_REQUEST = 1, then poll CP_HQD_ACTIVE bit 0 with a bound,
+    ;  restoring the request register afterwards). The MEC keeps a queue's fetch
+    ; state outside CP_HQD_* across a halt, so a warm boot finds our slot still
+    ; programmed from Linux's KFD queues (amdgpu-wddm M44/M58); dequeuing while
+    ; the MEC still runs clears it. Source: bc250/reference/mec-dequeue.md.
+    ; Off by default: cold boots have no stale state to clear, and this is the
+    ; one variable a cycle toggles.
+    lea rdi, [amd_dequeue_name]
+    call amd_file_exists
+    test eax, eax
+    jz .nodequeue
+    mov dword [amd_dequeue_on], 1
+.nodequeue:
+    ; \LLMSLOT = which ME/pipe/queue/vmid our queue is loaded onto.
+    ; Absent: the default slot MEC1/pipe0/queue0/vmid0 - the one amdgpu's KFD
+    ; queues last programmed, hence the one most likely to hold stale MEC state.
+    ; Present: the alternate MEC1/pipe0/queue1/vmid0 - same pipe/ME, a queue a
+    ; cold Linux boot did not program. Values are explicit constants
+    ; (AMD_HQD_SLOT_DEFAULT_*/AMD_HQD_SLOT_ALT_*) defined at the top of this
+    ; file, the one place the slot is interpreted. The chosen slot is packed
+    ; into the final boot-marker payload so a cycle reports it.
+    lea rdi, [amd_slot_name]
+    call amd_file_exists
+    test eax, eax
+    jz .noslot
+    mov dword [amd_hqd_sel_meid], AMD_HQD_SLOT_ALT_MEID
+    mov dword [amd_hqd_sel_pipe], AMD_HQD_SLOT_ALT_PIPE
+    mov dword [amd_hqd_sel_queue], AMD_HQD_SLOT_ALT_QUEUE
+    mov dword [amd_hqd_sel_vmid], AMD_HQD_SLOT_ALT_VMID
+    movzx eax, byte [amd_hqd_sel_meid]
+    movzx edx, byte [amd_hqd_sel_pipe]
+    shl edx, 8
+    or eax, edx
+    movzx edx, byte [amd_hqd_sel_queue]
+    shl edx, 16
+    or eax, edx
+    movzx edx, byte [amd_hqd_sel_vmid]
+    shl edx, 24
+    or eax, edx
+    mov [amd_hqd_slot_packed], eax
+    jmp .slot_done
+.noslot:
+    mov dword [amd_hqd_sel_meid], AMD_HQD_SLOT_DEFAULT_MEID
+    mov dword [amd_hqd_sel_pipe], AMD_HQD_SLOT_DEFAULT_PIPE
+    mov dword [amd_hqd_sel_queue], AMD_HQD_SLOT_DEFAULT_QUEUE
+    mov dword [amd_hqd_sel_vmid], AMD_HQD_SLOT_DEFAULT_VMID
+    mov dword [amd_hqd_slot_packed], 0
+.slot_done:
     ; \LLMCPUCODE = also stream the CP/MEC microcode into the instruction RAMs
     ; ourselves (stages 6-8). Off by default: in PSP mode the kernel deliberately
     ; does not do this, because LOAD_IP_FW already placed the images. Turn it on
@@ -1053,10 +1121,16 @@ api amd_early_init
     call amd_boot_marker
     mov dword [amd_early_done], 1
     ; final stage code into the ESP marker as 0xF00n (0xF000 = success), so a
-    ; remote cycle reports the real failure stage and not just "reached 0xE9"
+    ; remote cycle reports the real failure stage and not just "reached 0xE9".
+    ; The slot our queue was loaded on rides in the marker payload (0 = default
+    ; MEC1/pipe0/queue0/vmid0, non-zero = \LLMSLOT alternate
+    ; MEC1/pipe0/queue1/vmid0), so a cycle reports both the result and which
+    ; ME/pipe/queue/vmid it used. Nothing after this writes \LLMBOOT.DAT, so
+    ; the payload survives the cycle.
     mov edi, [amd_bringup_stage]
     or edi, 0xF000
-    call amd_boot_marker
+    mov esi, [amd_hqd_slot_packed]
+    call amd_boot_marker_val
 
     ; ---- M2 gate (opt-in, \LLMM2): one AQL kernel + CPU readback ----
     ; Runs only after a clean bring-up (stage 0). amd_m2_smoke leaves its own

@@ -399,10 +399,14 @@ amd_m2_dump_hqd:
     push rsi
     push rdx
     push rcx
-    mov edi, 1                       ; MEC1
-    xor esi, esi                     ; pipe 0
-    xor edx, edx                     ; queue 0
-    xor ecx, ecx                     ; vmid 0
+    ; Dump the slot the queue was actually loaded on (default MEC1/pipe0/queue0/
+    ; vmid0; \LLMSLOT selects MEC1/pipe0/queue1/vmid0). Dumping with the wrong
+    ; selection read ME0/pipe0/queue0 - the mistake that made the first M2
+    ; timeout look like "the writes were dropped".
+    mov edi, [amd_hqd_sel_meid]
+    mov esi, [amd_hqd_sel_pipe]
+    mov edx, [amd_hqd_sel_queue]
+    mov ecx, [amd_hqd_sel_vmid]
     call amd_hqd_select
     mov edi, 6
     call amd_reg_dump

@@ -89,6 +89,7 @@ _start:
     call test_alloc
     call test_doorbell
     call test_load_sequence
+    call test_hqd_dequeue
 
     mov edi, [failures]                   ; exit(failures)
     mov eax, 60
@@ -2102,6 +2103,102 @@ test_load_sequence:
     inc dword [failures]
     ret
 
+; ---------------------------------------------------------------------------
+; 2m. MEC dequeue-before-load (amdgpu-wddm M44/M58). amd_hqd_dequeue writes
+; CP_HQD_DEQUEUE_REQUEST = 1 under the same GRBM selection amd_hqd_load uses,
+; then polls CP_HQD_ACTIVE bit 0 with a bounded count:
+;
+;   (i)  the dequeue write precedes the HQD block write (MMIO trace order)
+;   (ii) ACTIVE is polled: a queue whose ACTIVE never clears returns 0 and
+;        does not hang - the poll is bounded, and the request register is
+;        restored afterwards
+;   (iii) a queue already inactive returns 1 without writing anything
+; ---------------------------------------------------------------------------
+test_hqd_dequeue:
+    ; --- case 1: ACTIVE stuck at 1 - the MEC never answers -----------------
+    mov dword [amd_trace_n], 0
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_ACTIVE
+    mov dword [rbx+rax*4], 1          ; ACTIVE stuck at 1
+    mov eax, AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    mov edi, 1
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call amd_hqd_select               ; same selection amd_hqd_load uses
+    call amd_hqd_dequeue
+    test eax, eax
+    jnz .fail                         ; must time out, never hang
+    lea rbx, [fake_bar0]
+    mov eax, AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    cmp dword [rbx+rax*4], 0          ; request restored after the poll
+    jne .fail
+    mov eax, AMD_CP_HQD_ACTIVE
+    cmp dword [rbx+rax*4], 1          ; still active - the poll observed it
+    jne .fail
+
+    ; (i) the dequeue write precedes the HQD block write amd_hqd_load emits
+    mov r15d, [amd_trace_n]           ; trace length right after the dequeue
+    lea rdi, [mqd_buf + MQD_HQD_BLOCK_OFF]
+    xor esi, esi
+    mov edx, 1
+    call amd_hqd_load                 ; appends the 56-dword block writes
+    mov r12d, [amd_trace_n]
+    lea rbx, [amd_trace_buf]
+    xor ecx, ecx                      ; scan for the dequeue request write
+.find_req:
+    cmp ecx, r15d
+    je .fail                          ; no dequeue write before the load
+    mov eax, ecx
+    shl eax, 3
+    lea rdx, [rbx+rax]
+    cmp dword [rdx], AMD_MM_CP_HQD_DEQUEUE_REQUEST
+    jne .next_req
+    cmp dword [rdx+4], 1              ; CP_HQD_DEQUEUE_REQUEST = 1 (DRAIN_PIPE)
+    jne .next_req
+    mov r14d, ecx                     ; dequeue write index
+    jmp .req_found
+.next_req:
+    inc ecx
+    jmp .find_req
+.req_found:
+    mov ecx, r15d                     ; first HQD block write is at/after the load
+.find_block:
+    cmp ecx, r12d
+    je .fail
+    mov eax, ecx
+    shl eax, 3
+    lea rdx, [rbx+rax]
+    cmp dword [rdx], AMD_CP_MQD_BASE_ADDR
+    je .block_found
+    inc ecx
+    jmp .find_block
+.block_found:
+    cmp r14d, ecx                     ; dequeue before block write (r14d < ecx)
+    jge .fail
+
+    ; --- case 2: ACTIVE already clear - success, and nothing is written -----
+    mov dword [amd_trace_n], 0
+    lea rbx, [fake_bar0]
+    mov eax, AMD_CP_HQD_ACTIVE
+    mov dword [rbx+rax*4], 0
+    lea rdi, [fake_bar0]
+    call amd_mmio_init
+    call amd_hqd_dequeue              ; reads ACTIVE first, writes nothing
+    test eax, eax
+    jz .fail
+    cmp dword [amd_trace_n], 0
+    jne .fail
+    ret
+.fail:
+    lea rdi, [msg_dequeue]
+    call print
+    inc dword [failures]
+    ret
+
 print_hex4:
     push rsi
     shr esi, 16
@@ -2259,6 +2356,7 @@ hx2:          db "00", 0
 msg_nl2:      db 10, 0
 msg_nl:              db 10, 0
 msg_seq:            db "FAIL: hqd_load write sequence", 10, 0
+msg_dequeue:        db "FAIL: amd_hqd_dequeue (MEC dequeue-before-load)", 10, 0
 msg_doorbell:        db "FAIL: doorbell encoding", 10, 0
 msg_popcount: db "FAIL: amd_popcount", 10, 0
 msg_cu:       db "FAIL: amd_detect_cu_config", 10, 0
@@ -2311,6 +2409,12 @@ amd_dbg_n:          resd 1
 amd_tco_hold:       resd 1
 amd_doorbell_on:    resd 1
 amd_doorbell_ptr:   resq 1
+amd_hqd_sel_meid:   resd 1
+amd_hqd_sel_pipe:   resd 1
+amd_hqd_sel_queue:  resd 1
+amd_hqd_sel_vmid:   resd 1
+amd_hqd_slot_packed:resd 1
+amd_dequeue_on:     resd 1
 gpu_bar0:           resq 1
 amd_fb_bar:         resq 1
 m1_usable_fb:       resq 1

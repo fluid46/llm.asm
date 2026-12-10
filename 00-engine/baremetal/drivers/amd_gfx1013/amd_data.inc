@@ -75,6 +75,8 @@ amd_tcohold_name:   dw __utf16__(`LLMTCOHOLD`),0
 amd_probe_flag_name: dw __utf16__(`LLMPROBE`),0
 amd_poller_name:    dw __utf16__(`LLMPOLLER`),0
 amd_doorbell_name:  dw __utf16__(`LLMDOORBELL`),0
+amd_dequeue_name:   dw __utf16__(`LLMDEQUEUE`),0
+amd_slot_name:      dw __utf16__(`LLMSLOT`),0
 amd_stop10_name:    dw __utf16__(`LLMSTOP10`),0
 amd_stop11_name:    dw __utf16__(`LLMSTOP11`),0
 amd_stop12_name:    dw __utf16__(`LLMSTOP12`),0

@@ -82,6 +82,12 @@ default rel
 ; HQD code uses its own AMD_CP_HQD_ACTIVE in amd_vm.asm), so it never hurt, and
 ; tests/reg_offsets.py only caught it once it checked local offsets too.
 %define AMD_LOC_CP_HQD_ACTIVE                 0x1fab
+; CP_HQD_DEQUEUE_REQUEST is also in the HQD block (GC local 0x1fc1, index 24
+; of the 56-dword window): bit 0 = DEQUEUE_REQ (DRAIN_PIPE), bit 4 = IQ_REQ_PEND
+; (read-only, request pending). gfx10.1 local offset from gc_10_1_0_offset.h;
+; verified by tests/reg_offsets.py against the live IP discovery table.
+%define AMD_LOC_CP_HQD_DEQUEUE_REQUEST        0x1fc1
+%define AMD_MM_CP_HQD_DEQUEUE_REQUEST         (AMD_GC_BASE_DW + AMD_LOC_CP_HQD_DEQUEUE_REQUEST)
 
 ; --- GC absolute (dwords) ---
 %define AMD_MM_CC_GC_SHADER_ARRAY_CONFIG      (AMD_GC_BASE_DW + AMD_LOC_CC_GC_SHADER_ARRAY_CONFIG)
@@ -142,5 +148,3 @@ default rel
 %define AMD_CU_PER_WGP                        2
 
 %endif ; AMD_GFX1013_REGS_INC
-
-0efine AMD_HQD_TEST_DUMMY 2

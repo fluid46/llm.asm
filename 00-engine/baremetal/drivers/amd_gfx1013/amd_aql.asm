@@ -224,14 +224,27 @@ api amd_aql_setup
     call amd_mqd_init
     test eax, eax
     jz .fail
-    ; Load the HQD window and arm the write-pointer poller for queue 0. The
-    ; mask bit position is pipe*num_queue_per_pipe + queue; pipe 0 / queue 0 is
-    ; bit 0. Without it the queue goes ACTIVE but the CP never looks at the ring
-    ; (measured: RPTR stayed 0 while our WPTR write landed).
+    ; Load the HQD window and arm the write-pointer poller. First select the
+    ; configured slot (default MEC1/pipe0/queue0/vmid0; \LLMSLOT selects
+    ; MEC1/pipe0/queue1/vmid0) - CP_HQD_* are a per-queue register file, so the
+    ; selection must match what amd_hqd_load uses internally, and what
+    ; amd_hqd_dequeue used just before it.
+    call amd_hqd_select
+    cmp dword [amd_dequeue_on], 0
+    je .no_dequeue
+    ; Dequeue-before-load (\LLMDEQUEUE): the MEC keeps a queue's fetch state
+    ; outside CP_HQD_* across a halt (amdgpu-wddm M44/M58), so a warm boot
+    ; finds our slot still programmed from Linux's KFD queues. Dequeue it while
+    ; the MEC still runs, then load on top. Non-fatal: the load runs either way
+    ; so one cycle can compare with and without the flag.
+    call amd_hqd_dequeue
+.no_dequeue:
     lea rax, [r13+4]                  ; r13 = rptr report VA
     mov [amd_aql_wptr_poll], rax
     lea rdi, [rbx + MQD_HQD_BLOCK_OFF]
-    mov esi, 1                        ; queue mask: queue 0
+    mov esi, 1
+    mov cl, [amd_hqd_sel_queue]
+    shl esi, cl                       ; queue mask: pipe*num_queue_per_pipe + queue
     mov edx, 1                        ; doorbell_en
     call amd_hqd_load
     test eax, eax
@@ -267,12 +280,12 @@ api amd_aql_submit
     push r12
     mov r12d, esi
     shr r12d, 4                      ; dwords -> 64-byte AQL packets
-    ; CP_HQD_PQ_WPTR_* are per-queue registers: select MEC1/pipe0/queue0/vmid0
+    ; CP_HQD_PQ_WPTR_* are per-queue registers: select the configured slot
     ; first or the write is discarded, the same way the HQD block write was.
-    mov edi, 1
-    xor esi, esi
-    xor edx, edx
-    xor ecx, ecx
+    mov edi, [amd_hqd_sel_meid]
+    mov esi, [amd_hqd_sel_pipe]
+    mov edx, [amd_hqd_sel_queue]
+    mov ecx, [amd_hqd_sel_vmid]
     call amd_hqd_select
     mov esi, r12d
     mov edi, AMD_CP_HQD_PQ_WPTR_LO_REG
