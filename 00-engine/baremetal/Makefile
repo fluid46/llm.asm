@@ -124,6 +124,9 @@ amd-tests: build/amd_driver_smoke build/amd_psp_sim
 	@echo "AMD driver smoke: PASS"
 	build/amd_psp_sim
 	@echo "AMD PSP simulator: PASS"
+	@python3 tests/callee_saved.py
+	@python3 tests/reg_offsets.py | tail -1
+	@python3 tests/flag_names.py | tail -1
 
 # ---- Parser fuzzers (host libFuzzer; see tests/fuzz/README.md) ------------------
 # Build the REAL HTTP and DHCP parsers host-side and drive them with a PROT_NONE guard-page

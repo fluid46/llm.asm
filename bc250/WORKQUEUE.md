@@ -339,7 +339,7 @@ invisible to the functional tests.
 It reports clean on the current tree, which is the point: it turns a class of silent,
 boot-only failure into a host-side check that runs in a second.
 
-- [ ] L. Wire `callee_saved.py` into `make amd-tests` so it runs with the other checks
+- [x] L. Wire `callee_saved.py` into `make amd-tests` so it runs with the other checks
       rather than by hand.
 
 Host-side work is otherwise exhausted: every remaining question (doorbell invocation,
