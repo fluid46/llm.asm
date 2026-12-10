@@ -385,3 +385,18 @@ the ESP-writing dump from the submit path.
 
 **Not retried.** This would be the fourth change in a row to break something, and the
 next cycle's markers (0x8F4/0x8F5) already make a doorbell wedge attributable without it.
+
+## ~16:55Z: scheduled loop PAUSED (not deleted)
+
+The 25-minute task has run seven times since the host queue completed, each time confirming
+the board is healthy and finding nothing to do. That is the correct outcome but a useless
+cadence, so the task is now **disabled** rather than deleted:
+
+- task id `scheduled-task:c759d7a3-adfb-4a8e-8b2a-ef05d143a74a`
+- re-enable with `schedule_task` using that id and `enabled: true`
+
+Re-enable it if a long autonomous stretch is wanted again; do not leave it firing while the
+only remaining question needs the board.
+
+State at pause: board up 259+ min and healthy, preflight PASS, image `02648c51` deployed,
+`16d90995` staged for the next cycle with `\LLMDOORBELL`, tree clean, everything pushed.
