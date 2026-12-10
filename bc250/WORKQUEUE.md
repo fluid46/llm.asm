@@ -327,3 +327,21 @@ Left the ESP untouched: the deploy script verifies hashes against the build, and
 by hand is how the stale-copy trap happens.
 
 Board: up 32851 s, no further resets, preflight PASS.
+
+## ~16:00Z: static guard against the bug class that cost two cycles
+
+`00-engine/baremetal/tests/callee_saved.py` scans the driver sources for writes to
+rbx/rbp/r12-r15 that are not preceded by a push of that register. Two of the three
+regressions on 2026-12-10 were exactly this shape - an unpreserved r15 in the probe path
+(broke PSP staging, marker 0x8f2) and an earlier marker clobbering rsi/rcx - and both were
+invisible to the functional tests.
+
+It reports clean on the current tree, which is the point: it turns a class of silent,
+boot-only failure into a host-side check that runs in a second.
+
+- [ ] L. Wire `callee_saved.py` into `make amd-tests` so it runs with the other checks
+      rather than by hand.
+
+Host-side work is otherwise exhausted: every remaining question (doorbell invocation,
+poller effect, queue scheduling) needs a boot. Image `310e1a92` is committed and waiting
+with \LLMDOORBELL for the next supervised cycle.
