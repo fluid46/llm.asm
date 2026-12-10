@@ -169,18 +169,31 @@ on the packet queue we are trying to wake. Recorded in
 
 ### New items, ahead of the old queue
 
-- [ ] A. Read `D-Ogi/amdgpu-wddm` M44/M58 in full (it is cloned or fetchable) and write
-      down the exact dequeue sequence it uses, with the register writes in order.
-- [ ] B. Implement `amd_hqd_dequeue` (CP_HQD_DEQUEUE_REQUEST=1, poll
-      CP_HQD_ACTIVE[0]==0 with a bound) and call it before `amd_hqd_load`, gated by a
-      new `\LLMDEQUEUE` flag. Host-test it (ordering + timeout behaviour).
-- [ ] C. Move our queue off the slot amdgpu used: investigate whether ME1/pipe0/queue1
-      (or another pipe) is free, and add a `\LLMSLOT` selection so a cycle can try it
-      without a rebuild.
+- [x] A. Done: `bc250/reference/mec-dequeue.md` records the exact dequeue sequence
+      (`CP_HQD_DEQUEUE_REQUEST = 1` under the queue's GRBM selection, then a bounded
+      poll of `CP_HQD_ACTIVE[0]`, then restore the request register), with citations
+      to amdgpu-wddm facts M44/M58 and the `bc250_kiq_dequeue()` source.
+- [x] B. Done: `amd_hqd_dequeue()` in `drivers/amd_gfx1013/amd_vm.asm`, called from
+      `amd_aql_setup` immediately before `amd_hqd_load`, gated by `\LLMDEQUEUE`
+      (`amd_dequeue_name` in `amd_data.inc`, flag state `amd_dequeue_on` in
+      `state.inc`). Host-tested by `test_hqd_dequeue` in
+      `tests/amd_driver_smoke.asm`: dequeue write precedes the HQD block write,
+      ACTIVE is polled with a bound, a never-inactive queue returns 0 without
+      hanging and leaves the request register restored. Nothing deployed or booted.
+- [x] C. Done: `\LLMSLOT` (`amd_slot_name`) switches the queue slot off the default
+      ME1/pipe0/queue0/vmid0 (the slot amdgpu's KFD queues last programmed under
+      Linux) to ME1/pipe0/queue1/vmid0. Values are explicit constants
+      (`AMD_HQD_SLOT_DEFAULT_*` / `AMD_HQD_SLOT_ALT_*`) in `amd_probe.inc`, used via
+      `amd_hqd_sel_*` globals in `amd_hqd_load`, `amd_aql_setup`, `amd_aql_submit`
+      and `amd_m2_dump_hqd`; the chosen slot is packed into the final boot-marker
+      payload (`amd_boot_marker_val`) so a cycle reports which slot it used. Nothing
+      deployed or booted.
 - [ ] D. Stage `cyan_skillfish2_mec2.bin` alongside the other blobs and send the two
       missing `LOAD_IP_FW` frames (CP_MEC2 + MEC2_JT), matching kernel order.
-- [ ] E. Record all of the above in the plan's candidate list, with the research
-      citations, so the next cycle's decision tree reflects it.
+      (mec2 staging: not part of this cycle; host-only work, no board.)
+- [x] E. Done for A-C: recorded as candidate 6 in
+      `bc250/plans/2026-12-10-m2-scheduling-plan.md` with the research citations;
+      D remains open there as well.
 
-NOTE: A-D are code/host work only. B/D must NOT be deployed or booted during the
-unattended shift.
+NOTE: A-C are host-tested code only. Nothing was deployed or booted during this
+shift; the board was not touched.

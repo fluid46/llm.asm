@@ -157,6 +157,8 @@ cycle possible without reflashing.
 | `\LLMCPUCODE` | stream CP/MEC microcode (stages 6-8) | **not** the kernel's PSP-mode behaviour; exists to settle the question |
 | `\LLMPOLLER` | set `CP_PQ_WPTR_POLL_CNTL.EN` | amdgpu never sets this bit — an experiment |
 | `\LLMDOORBELL` | submit through BAR2 (the supported path) | `set_wptr_compute` requires it |
+| `\LLMDEQUEUE` | dequeue the selected queue from the MEC (`CP_HQD_DEQUEUE_REQUEST=1`, poll `CP_HQD_ACTIVE=0`) before `amd_hqd_load` | amdgpu-wddm M44/M58: MEC retains fetch state across a halt |
+| `\LLMSLOT` | which ME/pipe/queue/vmid the queue loads onto: default `1/0/0/0`, with the file `1/0/1/0` | avoid the slot Linux's KFD queues last programmed |
 | `\LLMTCO` | arm the watchdog 60 s, record its registers, disarm | verifies our own arming, zero risk |
 | `\LLMPROBE` | diagnostic-only: snapshot the firmware's GPU state to `LLMR8.DAT` and exit, no bring-up | a cycle that provably cannot wedge (global reads only) |
 | `\LLMTCOHOLD` | arm the TCO 180 s and leave it armed through the chainload | **measured: does not survive POST, so it cannot protect a boot.** Kept for the record |

@@ -63,6 +63,29 @@ Each is a way a queue that is *described* fails to be *scheduled*.
    listed for completeness, cheap to match. (The *arithmetic* is verified
    correct — see §1 — so this is only about which slot we pick.)
 
+6. **MEC fetch state survives the halt on our slot — dequeue-before-load.** **[V]**
+   amdgpu-wddm M44/M58: the MEC keeps a queue's fetch state outside the
+   `CP_HQD_*` registers across a halt (measured: a UTCL2 VMID 0 fault at the
+   first bring-up's ring address after a second bring-up at a new address).
+   Our default slot ME1/pipe0/queue0 is exactly the one Linux's KFD queues last
+   programmed (fact M40), so a warm boot finds the MEC still walking the old
+   ring: `CP_HQD_ACTIVE=1`, `CP_HQD_PQ_RPTR=0`, never fetches — our exact
+   symptom. Fix: dequeue the queue while the MEC still runs, immediately before
+   `amd_hqd_load`, under the same GRBM selection the load uses
+   (`amd_hqd_dequeue`: `CP_HQD_DEQUEUE_REQUEST = 1` (DRAIN_PIPE), bounded poll
+   of `CP_HQD_ACTIVE[0]`, then `CP_HQD_DEQUEUE_REQUEST = 0`; returns 1 if it
+   went inactive, 0 on timeout). Source: `D-Ogi/amdgpu-wddm`
+   `driver/shim/bc250_gfx.c` `bc250_kiq_dequeue()`; the handshake itself is
+   upstream's from `kgd_hqd_destroy` (gfx_v10_0.c area :606-619) and
+   `gfx_v10_0_kiq_init_register()`'s active branch (:7031-7041). Full sequence
+   and citations: `bc250/reference/mec-dequeue.md`.
+   **Status: implemented and host-tested** (`tests/amd_driver_smoke.asm`,
+   `test_hqd_dequeue`: write precedes the HQD block write; ACTIVE is polled with
+   a bound; a never-inactive queue returns 0 without hanging; the request
+   register is restored). Gated behind the `\LLMDEQUEUE` ESP flag so a cycle can
+   enable/disable it without a rebuild. Zero cycles spent; one cycle observes
+   it on silicon.
+
 **New, and now the cheapest useful observation:** set `CP_PQ_STATUS.DOORBELL_UPDATED_EN`
 (bit 2) before ringing, then read `DOORBELL_UPDATED` (bit 0). That turns "did the
 doorbell reach the CP" from unfounded inference into a measurement, and it is a
