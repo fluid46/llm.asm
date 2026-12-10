@@ -32,16 +32,22 @@ ssh -o ConnectTimeout=5 -o BatchMode=yes "$HOST" 'echo ok' >/dev/null || {
 say "== is the GPU healthy on Linux first?"
 ssh -o BatchMode=yes "$HOST" 'cat /sys/class/drm/card*/device/product_name 2>/dev/null; lsmod | grep -c "^amdgpu" || true; lspci -nn | grep -i "1002:13fe" || true' || true
 
+say "== shipping the capture script (the repo copy is authoritative)"
+REMOTE=/tmp/bc250-read-live.py
+scp -q "$REPO/bc250/emulation/read_live.py" "$HOST:$REMOTE" || {
+    say "scp failed - is the board still reachable?"; exit 1; }
+scp -q "$REPO/bc250/emulation/report.py" "$HOST:/tmp/bc250-report.py" || true
+
 say "== capture (read-only, umr)"
 if [ -f "$SECRET" ]; then
-    ssh "$HOST" "sudo -S -p '' python3 /root/bc250-tools/read_live.py" <"$SECRET" >"$OUT.tmp"
+    ssh "$HOST" "sudo -S -p '' python3 $REMOTE" <"$SECRET" >"$OUT.tmp"
 else
     say "no secret file at $SECRET - assuming passwordless sudo"
-    ssh "$HOST" 'sudo -n python3 /root/bc250-tools/read_live.py' >"$OUT.tmp"
+    ssh "$HOST" "sudo -n python3 $REMOTE" >"$OUT.tmp"
 fi
 
 if [ ! -s "$OUT.tmp" ]; then
-    say "capture produced nothing - is read_live.py at /root/bc250-tools on the board?"
+    say "capture produced nothing - check umr and the secret file"
     rm -f "$OUT.tmp"; exit 1
 fi
 mv "$OUT.tmp" "$OUT"
