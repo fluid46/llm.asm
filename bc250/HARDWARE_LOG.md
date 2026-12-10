@@ -45,6 +45,56 @@ said, what it means. Newest last. Marker codes are decoded by
 
 ---
 
+## 2026-12-10 (offline) — reading the kernel instead of guessing
+
+The board did not come back after cycle 5 and the last power cycle is spent, so
+this section is what was learned without it. It is worth more than a cycle: three
+of these findings would each have cost one, and one would have made things worse.
+
+**1. `RPTR_BLOCK_SIZE = 5` is correct; the plan to change it to 9 was wrong.** The
+live queue reads 9 and KFD's user-queue builder writes 5, which looked like a stale
+constant. They are different queue types: `gfx_v10_0.c:6991` builds *kernel PM4
+rings* with `order_base_2(AMDGPU_GPU_PAGE_SIZE/4)-1 = 9`, while `kfd_mqd_v10.c:166`
+builds *user AQL queues* with `5 << RPTR_BLOCK_SIZE_SHIFT`. We build a user AQL
+queue. The smoke test now pins the whole 32-bit value (`0x08084509`, which live
+silicon also reported) plus `IB_CONTROL` and `EOP_CONTROL`, so this cannot drift
+again.
+
+**2. A MEC queue requires a doorbell.** `gfx_v10_0_ring_set_wptr_compute()` writes
+a doorbell, or prints `"requires doorbell!"` and writes nothing — there is no MMIO
+write-pointer path for a MEC ring. Our `CP_HQD_PQ_WPTR_LO` submit is not a
+mechanism amdgpu has. Implemented behind `\LLMDOORBELL` (BAR2, `DOORBELL_OFFSET`,
+MEC doorbell range in bytes, 8-byte doorbell write), with the arithmetic asserted
+on the host.
+
+**3. The write-pointer poller was never enabled by the driver either.** KFD arms
+`CP_PQ_WPTR_POLL_CNTL1` (a per-queue mask) and `POLL_ADDR`, and across the whole GFX
+driver the only access to `CP_PQ_WPTR_POLL_CNTL` is `hqd_destroy` clearing `EN`. So
+the poller is expected to be on already. Our write of `EN | PERIOD` had no
+precedent; it is now behind `\LLMPOLLER`, default off.
+
+**4. The MQD encodings were right.** Checked field by field against
+`kfd_mqd_v10.c`: `QUEUE_SIZE` (`ffs(ring/4)-2`), `RPTR_BLOCK_SIZE`, the three AQL
+flags, `IB_CONTROL = 3 << 20`, `EOP_CONTROL = min(0xA, ffs(eop/4)-2)`, `VMID`, the
+`>>8` base shifts, `POLL_ADDR`, `AQL_CONTROL`. All match. The MQD was not the
+problem, which is itself useful: it removes the largest surface from suspicion.
+
+**5. A double-counted base, caught by the register test.** The research notes gave
+`CP_MEC_DOORBELL_RANGE_LOWER` as `0x0305c`; that is the *absolute* address (header
+offset `0x1dfc` plus GC base `0x1260`). Adding `AMD_GC_BASE_DW` to it counted the
+base twice, and `tests/reg_offsets.py` failed on both defines within a second of
+them being written. Fixed.
+
+**6. `DOORBELL_OFFSET` units are unambiguous, though it does not look it.** The
+field is a dword offset with shift 2, so `index*2` shifted by 2 equals `index*8`
+bytes. Live `0xe0000018` = field 6 = 24 B = index 3. Recorded in
+`reference/submit-path.md` so nobody has to derive it twice.
+
+**Assumption recorded:** the next cycle should be the *baseline* — current image,
+`\LLMPOLLER` and `\LLMCPUCODE` off — because cycle 4 already showed the queue
+going ACTIVE and the write pointer landing with those features absent. If the MEC
+then answers and fetches, everything invented in cycle 5 was unnecessary.
+
 ## 2026-12-10 — M2 gate: from "nothing happens" to "the MEC is alive"
 
 Four cycles. The first three returned cleanly in ~50 s each; the fourth wedged and

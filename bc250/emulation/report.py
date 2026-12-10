@@ -91,12 +91,16 @@ KNOWN_DIFFS = {
     "GCVM_CONTEXT0_PAGE_TABLE_BASE_ADDR_LO32":
         "the reference has bit 0 set (PTE VALID, amdgpu_gmc_pd_addr); we now write it",
     "CP_HQD_PQ_DOORBELL_CONTROL":
-        "the kernel queue has DOORBELL_EN=1 | offset 6; our MQD builds DOORBELL_EN=0 "
-        "and submits over MMIO - see linux-ground-truth/hqd-aql.md, this is the "
-        "main suspect for the M2 timeout",
+        "the kernel queue has DOORBELL_EN=1 | offset 6 (index 3, 24 B); our MQD "
+        "builds offset 0 with \\LLMDOORBELL off and index 1 (8 B) with it on, and "
+        "hqd_load forces DOORBELL_EN=1 either way. set_wptr_compute proves a MEC "
+        "queue needs a doorbell - see reference/submit-path.md",
     "CP_HQD_PQ_CONTROL": "the live queue is the PM4 KIQ ring (KMD_QUEUE/PRIV_STATE, "
-                         "no NO_UPDATE_RPTR/SLOT_BASED_WPTR/QUEUE_FULL_EN, and "
-                         "RPTR_BLOCK_SIZE=9 where KFD's AQL builder uses 5)",
+                         "no NO_UPDATE_RPTR/SLOT_BASED_WPTR/QUEUE_FULL_EN). "
+                         "RPTR_BLOCK_SIZE differs (9 here, 5 in ours) because this "
+                         "is a kernel PM4 ring: gfx_v10_0.c uses "
+                         "order_base_2(page/4)-1 while kfd_mqd_v10.c uses 5 for AQL "
+                         "user queues. We build an AQL queue, so 5 is correct",
     "CP_HQD_PERSISTENT_STATE": "we set PRELOAD_REQ | PRELOAD_SIZE=0x53; the kernel "
                                "queue also has every QoS switch bit",
     "CP_HQD_AQL_CONTROL": "0 for the PM4 KIQ ring; an AQL queue sets CONTROL0_EN | "
