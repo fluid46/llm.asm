@@ -17,10 +17,16 @@ blocks the gate, then cycles with a decision tree.
 | PSP / RLC / CP | **[V]** `RLC_CNTL=1`, `RLC_GPM_STAT=0x00b40016`, `CP_STAT=0`, `CP_MEC_CNTL=0` |
 | GPUVM map + attach | **[V]** `GCVM_CONTEXT0_CNTL=0x007ffe01`, PT base with VALID bit |
 | AQL queue load | **[V]** `CP_HQD_ACTIVE=1`, `PQ_CONTROL=0x08084509`, `PQ_BASE` = our ring, `PQ_WPTR_LO=1`, `CP_HQD_ERROR=0` |
-| **CP fetch** | **[V] never happens**: `CP_HQD_PQ_RPTR=0`, `CP_PQ_STATUS.DOORBELL_UPDATED=0`, and the rptr word the CP writes into our memory stays 0 (`\LLMR7.DAT` `0xF0004`) |
+| **CP fetch** | **[V] never happens**: `CP_HQD_PQ_RPTR=0` and the rptr word the CP writes into our memory stays 0 (`\LLMR7.DAT` `0xF0004`). *(An earlier draft also cited `DOORBELL_UPDATED=0` as evidence the doorbell never arrived — that was wrong, see §1.)* |
 | M2 gate | **[?]** blocked on the fetch |
 
 ## 1. Closed, by measurement (do not reopen)
+
+| claim | status |
+|---|---|
+| "`DOORBELL_UPDATED=0` proves the CP never saw the doorbell" | **[V] WITHDRAWN, bad inference.** The bit only latches when `DOORBELL_UPDATED_EN` (bit 2) is set, and the *working* GPU reads `CP_PQ_STATUS = 0x2` as well — `UPDATED=0`, `UPDATED_EN=0`. So the bit means nothing on either machine. Whether our doorbell reached the CP is **unknown**, and needs `DOORBELL_UPDATED_EN=1` set before ringing to be observable at all |
+| "the doorbell byte offset is computed wrong" | **[V] no.** `compute_ring_init` sets `doorbell_index = (mec_ring0 + id) << 1` (slot → 32-bit units), and the MQD field is that value shifted by `DOORBELL_OFFSET_SHIFT=2`, so raw = slot×8 = the BAR2 byte offset. Live KIQ: index 6 → raw `0x18` = byte 24 = slot 3. Ours: slot 1 → raw 8, BAR2+8. Consistent |
+| "the MEC needs its own HPD/EOP buffer or queues never run" | **[?] dissolved.** `gfx_v10_0_mec_init` allocates one EOP buffer and hands each ring a *slice* of it (`hpd_eop_gpu_addr + ring_id * GFX10_MEC_HPD_SIZE`); the queue uses the address in its own MQD, which is why `amdgpu_ring_init_mqd` takes `eop_gpu_addr` per ring. Any GPU-visible buffer works. Our 2 KiB ring matches `GFX10_MEC_HPD_SIZE` |
 
 | hypothesis | how it died |
 |---|---|
@@ -33,31 +39,31 @@ blocks the gate, then cycles with a decision tree.
 
 Each is a way a queue that is *described* fails to be *scheduled*.
 
-1. **The MEC's own EOP/HPD buffer is not set up.** **[?]** `gfx_v10_0_mec_init()`
-   gives the MEC an EOP buffer of its own (`adev->gfx.mec.hpd_eop_obj`) before any
-   queue runs; our MQD points `EOP_BASE` at a buffer we chose. If the MEC's
-   scheduler needs its own HPD EOP to run at all, every queue we load will sit
-   inert — which is exactly the symptom. **Cost to settle: source reading, zero
-   cycles.**
-2. **`RLC_CP_SCHEDULERS` is never written.** **[V]** `gfx_v10_0_kiq_setting()`
+1. **`RLC_CP_SCHEDULERS` is never written.** **[V]** `gfx_v10_0_kiq_setting()`
    writes it: `(me<<5)|(pipe<<3)|queue`, with `|0x80` to enable, "tell RLC which is
    KIQ queue". We have never touched this register. Whether a non-KIQ queue needs
    its own slot is the question. **Cost: source reading, then one cycle.**
-3. **We strobe `CP_HQD_EOP_RPTR.INIT_FETCHER`; the kernel-queue path does not.**
+2. **We strobe `CP_HQD_EOP_RPTR.INIT_FETCHER`; the kernel-queue path does not.**
    **[V]** `kiq_init_register` omits it; `kgd_hqd_load` (KFD user queue) has it. We
    borrowed the KFD form. If the kernel form is right for us, the strobe is not
    harmless. **Cost: one cycle, ideally combined with 2.**
-4. **Our MQD was validated against the wrong builder.** **[V]** checked against
+3. **Our MQD was validated against the wrong builder.** **[V]** checked against
    `kfd_mqd_v10.c` (KFD user queue), never against `amdgpu_ring_init_mqd` (kernel
    compute queue — the closest working analogue). PM4/AQL differences are
    legitimate; any others are bugs. **Cost: source reading, zero cycles.**
-5. **MEC queue slot not allocated.** **[?]** `CP_MAX_CONTEXT=7` was read, but
+4. **MEC queue slot not allocated / wrong slot.** **[?]** `CP_MAX_CONTEXT=7` was read, but
    nothing verifies that ME1/pipe0/queue0 is a slot the MEC will schedule, as
    opposed to one we merely programmed. **Cost: needs a live AQL queue to compare
    (see 3.2).**
-6. **Doorbell index.** **[V]** the working queue uses index 3 (field 6, byte 24);
+5. **Doorbell index.** **[V]** the working queue uses index 3 (field 6, byte 24);
    we chose 1. Both are inside the MEC range, so this is unlikely to matter —
-   listed for completeness, cheap to match.
+   listed for completeness, cheap to match. (The *arithmetic* is verified
+   correct — see §1 — so this is only about which slot we pick.)
+
+**New, and now the cheapest useful observation:** set `CP_PQ_STATUS.DOORBELL_UPDATED_EN`
+(bit 2) before ringing, then read `DOORBELL_UPDATED` (bit 0). That turns "did the
+doorbell reach the CP" from unfounded inference into a measurement, and it is a
+two-register change.
 
 ## 3. How to settle them, cheapest first
 
