@@ -99,24 +99,38 @@ if [ -f "$stamp" ]; then
     panic_epoch=$(sed -n 's/^PANIC_EPOCH=//p' "$stamp" | head -1)
     wdt=$(sed -n 's/^WDT_TIMEOUT=//p' "$stamp" | head -1)
     pan=$(sed -n 's/^PANIC_TIMEOUT=//p' "$stamp" | head -1)
+    # The guard records the delay once, at the boot that followed the panic. Doing
+    # the arithmetic here instead only works until the next unrelated reboot, after
+    # which the stamp is stale and every number computed from it is nonsense.
+    # The guard records the delay once, at the boot that followed the panic. Doing
+    # the arithmetic here instead only works until the next unrelated reboot, after
+    # which the stamp is stale and every number computed from it is nonsense.
+    delay=$(sed -n 's/^MEASURED_DELAY=//p' "$stamp" | head -1)
     boot_epoch=${BOOT_EPOCH:-$(date -d "$(uptime -s)" +%s 2>/dev/null || echo 0)}
-    if [ "${panic_epoch:-0}" -gt 0 ] && [ "$boot_epoch" -gt "$panic_epoch" ]; then
-        delay=$((boot_epoch - panic_epoch))
-        # The delay includes POST, which is why the gap between the two outcomes
-        # matters more than either number: TCO gives wdt+POST, the backstop gives
-        # pan+POST. Anything comfortably before the backstop could fire is the TCO.
-        if [ "$delay" -lt $((pan - 15)) ]; then
-            pass "reset ~${delay}s after the panic - the TCO fired (timeout ${wdt}s + POST)"
-            why "observed, not assumed: a hung SoC will reset itself"
-        elif [ "$delay" -ge $((pan - 5)) ]; then
-            bad "reset came at ~${delay}s - the panic backstop (${pan}s), NOT the watchdog"
-            why "a hard hang has no software backstop; a wedge would need a power cycle"
-        else
-            warn "reset came at ~${delay}s, ambiguous against ${wdt}s+POST / ${pan}s+POST - rerun with a wider gap"
-        fi
+    if [ -z "${delay:-}" ] && [ "${panic_epoch:-0}" -gt 0 ] \
+       && [ "$boot_epoch" -gt "$panic_epoch" ]; then
+        delay=$((boot_epoch - panic_epoch))   # provisional: this boot followed it
+    fi
+
+    if [ -z "${delay:-}" ]; then
+        bad "watchdog test not measured (no MEASURED_DELAY in $stamp)"
+        why "boot once after running bc250-tco-test.sh; the guard records the delay then"
+    elif [ "$delay" -gt 300 ]; then
+        # Only reachable without a recorded measurement: the stamp predates
+        # unrelated reboots, so the arithmetic is meaningless. Say that rather than
+        # crying "backstop", which would be a lie about the hardware.
+        bad "watchdog stamp is stale (delay reads ${delay}s) - rerun bc250-tco-test.sh"
+        why "a stale stamp and a failed watchdog must not look alike"
+    elif [ "$delay" -lt $(( (wdt + pan) / 2 )) ]; then
+        # The delay includes POST, so the gap between the outcomes matters more than
+        # either number: TCO gives wdt+POST, the backstop gives pan+POST.
+        pass "reset ~${delay}s after the panic - the TCO fired (timeout ${wdt}s + POST)"
+        why "observed, not assumed: a hung SoC will reset itself"
+    elif [ "$delay" -ge $((pan - 10)) ]; then
+        bad "reset came at ~${delay}s - the panic backstop (${pan}s), NOT the watchdog"
+        why "a hard hang has no software backstop; a wedge would need a power cycle"
     else
-        bad "watchdog test has not completed (see $stamp)"
-        why "run bc250-tco-test.sh first; an unverified watchdog is not a safety net"
+        warn "reset came at ~${delay}s, ambiguous between ${wdt}s+POST and ${pan}s+POST"
     fi
 else
     bad "no watchdog test evidence ($stamp)"

@@ -73,5 +73,27 @@ if [ "${default:-}" != "$SAFE_ENTRY" ]; then
     fi
 fi
 
+# If the watchdog test's stamp is present but unmeasured, this boot is the one that
+# followed the panic: record the delay now. Preflight must not compute it later from
+# the current uptime, because any further reboot makes the stamp stale and the
+# arithmetic meaningless (it reported a 440 s 'backstop' after two unrelated
+# cycles).
+stamp=/var/log/bc250-tco-test.stamp
+if [ -f "$stamp" ] && ! grep -q '^MEASURED_DELAY=' "$stamp"; then
+    panic_epoch=$(sed -n 's/^PANIC_EPOCH=//p' "$stamp" | head -1)
+    if [ -n "${panic_epoch:-}" ]; then
+        now=$(date +%s)
+        delay=$((now - panic_epoch))
+        # Only meaningful if this boot actually followed the panic.
+        if [ "$delay" -ge 0 ] && [ "$delay" -lt 600 ]; then
+            {
+                echo "MEASURED_DELAY=$delay"
+                echo "MEASURED_AT=$(date -Is)"
+            } >>"$stamp"
+            say "watchdog test measured: reset ~${delay}s after the panic"
+        fi
+    fi
+fi
+
 say "guard done: default=$(efivar_get LoaderEntryDefault || true) one-shot=$(efivar_get LoaderEntryOneShot || true)"
 exit 0
