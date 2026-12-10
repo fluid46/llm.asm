@@ -51,7 +51,7 @@ cycle. **A wedge is therefore fatal to the session**, not merely annoying.
 - [ ] 4. Do the same read-back for `CP_PQ_STATUS` after setting
       `DOORBELL_UPDATED_EN`, so the next cycle can prove whether a doorbell lands.
       Already partly done — verify the encoding and host test it.
-- [ ] 5. Compare `CP_HQD_PERSISTENT_STATE`: live `0x0be05301` vs ours. Decode both
+- [x] 5. Compare `CP_HQD_PERSISTENT_STATE`: live `0x0be05301` vs ours. Decode both
       field by field from the mask header; list what we are missing and whether
       each missing bit plausibly gates fetching.
 - [ ] 6. Audit the AQL packet we emit against the AQL spec (64-byte header: kind=2,
@@ -155,6 +155,17 @@ redirect us:
    keeps that state. Our registers all look right and the MEC never fetches.
 3. **`cyan_skillfish2_mec2.bin` is missing from our `fw/` tree.** It ships in
    linux-firmware; our stage sends 8 `LOAD_IP_FW` where the kernel sends 10.
+
+### Item 5 result (done): six QOS bits missing
+
+ours `0x00005301` vs live `0x0be05301` - all five `*_SWITCH_QOS_EN` bits
+(WPP/IQ/IB/EOP/PQ) plus `CACHE_FULL_PACKET_EN`, nothing else. `PQ_SWITCH_QOS_EN` sits
+on the packet queue we are trying to wake. Recorded in
+`reference/linux-ground-truth/hqd-aql.md`.
+
+- [ ] F. Implement the live-equivalent `CP_HQD_PERSISTENT_STATE` (add the six QOS
+      bits) behind `\LLMQOS`, host-test the constant, and fold it into the same cycle
+      as the dequeue fix. Do not deploy.
 
 ### New items, ahead of the old queue
 

@@ -142,3 +142,5 @@ default rel
 %define AMD_CU_PER_WGP                        2
 
 %endif ; AMD_GFX1013_REGS_INC
+
+0efine AMD_HQD_TEST_DUMMY 2

@@ -277,3 +277,28 @@ what the next cycle's read-back has to settle.
 What is solid: this register is the only one in the set that describes *which*
 queues the RLC will schedule, it is non-zero on a working system, and we never write
 it.
+
+### `CP_HQD_PERSISTENT_STATE` field-by-field (workqueue item 5)
+
+ours `0x00005301` vs live `0x0be05301`. Everything we set is right; six bits are
+absent:
+
+| field | shift | ours | live |
+|---|---|---|---|
+| `PRELOAD_REQ` | 0 | 1 | 1 |
+| `PRELOAD_SIZE` | 8 | 19 | 19 |
+| `WPP_SWITCH_QOS_EN` | 0x15 | 0 | **1** |
+| `IQ_SWITCH_QOS_EN` | 0x16 | 0 | **1** |
+| `IB_SWITCH_QOS_EN` | 0x17 | 0 | **1** |
+| `EOP_SWITCH_QOS_EN` | 0x18 | 0 | **1** |
+| `PQ_SWITCH_QOS_EN` | 0x19 | 0 | **1** |
+| `CACHE_FULL_PACKET_EN` | 0x1b | 0 | **1** |
+| `TC_OFFLOAD_QOS_EN` | 0x1a | 0 | 0 |
+| `RESTORE_ACTIVE`/`RELAUNCH_WAVES`/`QSWITCH_MODE`/`DISP_ACTIVE` | 0x1c-0x1f | 0 | 0 |
+
+The missing set is the QOS/switch cluster: the five `*_SWITCH_QOS_EN` bits plus
+`CACHE_FULL_PACKET_EN`. `PQ_SWITCH_QOS_EN` is the one that sits on the packet queue we
+are trying to get fetched, and `CACHE_FULL_PACKET_EN` governs packet caching, so this
+is a plausible - though unproven - contributor to "the queue is described but never
+scheduled". It is a one-constant change and belongs in the same cycle as the dequeue
+fix rather than on its own.
